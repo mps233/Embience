@@ -17,6 +17,23 @@ import {
   convertSubtitleTextToVtt,
   detectSubtitleFormat,
 } from '@/services/subtitles/subtitleFormatService'
+import {
+  createAssRenderer,
+  fetchServerFallbackFonts,
+  mergeFontSources,
+  shouldUseLibassRenderer,
+  type AssRendererHandle,
+} from '@/services/subtitles/assRenderer'
+import { runtimeConfig } from '@/config/runtimeConfig'
+import { probeVideoCapability } from '@/services/player/capabilityProbe'
+import {
+  decidePlaybackStrategy,
+  type PlaybackStrategyPreference,
+} from '@/services/player/playbackStrategy'
+import {
+  createLibmediaPlayback,
+  type LibmediaPlaybackHandle,
+} from '@/services/player/libmediaEngine'
 import { usePlayerStore } from '@/stores/playerStore'
 import { useAuthStore } from '@/stores/authStore'
 import { useDanmakuStore } from '@/stores/danmakuStore'
@@ -66,6 +83,27 @@ const DanmakuOffIcon = ({ className = "w-5 h-5" }: { className?: string }) => (
     <path d="M4 14v1a1 1 0 0 0 1 1h1.5A1.5 1.5 0 0 1 8 17.5v.5l2.4-1.8l1.2 1.6L8 20.5c-.824.618-2 .03-2-1V18H5a3 3 0 0 1-3-3v-2a1 1 0 0 1 1-1h6a1 1 0 1 1 0 2zm1-6a1 1 0 0 0 0 2h2a1 1 0 0 0 0-2zm6 0a1 1 0 1 0 0 2h8a1 1 0 1 0 0-2zM5 3a3 3 0 0 0-3 3v1h2V6a1 1 0 0 1 1-1h13a1 1 0 0 1 1 1v1h2V6a3 3 0 0 0-3-3zm8 13.5a4.5 4.5 0 1 1 9 0a4.5 4.5 0 0 1-9 0m2.172-.914a2.5 2.5 0 0 0 3.241 3.241zm1.414-1.414l3.242 3.242a2.5 2.5 0 0 0-3.241-3.241"/>
   </svg>
 )
+
+/**
+ * 播放内核偏好的本地存储键。
+ * 值为 'auto' | 'native' | 'libmedia'：
+ *   - auto    ：由能力探测与服务端转码能力决定（默认）
+ *   - native  ：强制原生播放（video.js + 浏览器解码）
+ *   - libmedia：强制客户端 wasm 软解（仍受 VITE_LIBMEDIA_ENABLED 总开关约束）
+ */
+const ENGINE_PREFERENCE_KEY = 'embience.playbackEngine'
+
+function readEnginePreference(): PlaybackStrategyPreference {
+  try {
+    const value = window.localStorage.getItem(ENGINE_PREFERENCE_KEY)
+    if (value === 'native' || value === 'libmedia' || value === 'auto') {
+      return value
+    }
+  } catch {
+    // 隐私模式下 localStorage 可能不可用，忽略
+  }
+  return 'auto'
+}
 
 /**
  * VideoPlayer 组件属性
@@ -209,8 +247,67 @@ export function VideoPlayer({
   const [selectedAudioTrack, setSelectedAudioTrack] = useState(0)
   const [selectedSubtitleTrack, setSelectedSubtitleTrack] = useState(-1)
   const [subtitleDelaySeconds, setSubtitleDelaySeconds] = useState(0)
+
+  /**
+   * 客户端 libass（JASSUB）渲染器实例。
+   * 只负责 ASS/SSA：它们的样式、定位、字体、卡拉OK无法用 WebVTT 表达，
+   * 原实现会退化成「删掉所有覆盖标签的纯文本」。
+   */
+  const assRendererRef = useRef<AssRendererHandle | null>(null)
+  /** 在线字幕（assrt 等）应用后由 libass 接管时的句柄，避免被服务端字幕的 effect 误销毁 */
+  const assRendererSourceRef = useRef<'server' | 'online' | null>(null)
+  /** 每次播放会话重建后自增，用于触发 ASS 渲染器重建 */
+  const [playbackSessionVersion, setPlaybackSessionVersion] = useState(0)
+
+  /** libmedia（客户端 wasm 软解）播放句柄 */
+  const libmediaHandleRef = useRef<LibmediaPlaybackHandle | null>(null)
+  /** libmedia 的时间轴门面：非空时 UI 应当把它当作 video 元素使用 */
+  const libmediaFacadeRef = useRef<HTMLVideoElement | null>(null)
+  /** libmedia 渲染画布的挂载点 */
+  const videoContainerRef = useRef<HTMLDivElement>(null)
+  /** 视频事件处理函数集合，便于同时挂到原生元素与门面上 */
+  const mediaHandlersRef = useRef<Record<string, EventListener> | null>(null)
+  /** 当前实际生效的播放内核，用于「技术详情」展示 */
+  const [activeEngine, setActiveEngine] = useState<'native' | 'libmedia'>('native')
+  /** 客户端软解失败的编码（避免每次切集都重试一遍注定失败的软解） */
+  const libmediaFailureRef = useRef<Set<string>>(new Set())
+
+  /**
+   * 取当前生效的媒体元素。
+   * libmedia 模式下返回时间轴门面（行为等价于 <video>），否则返回原生元素。
+   */
+  const getActiveMediaElement = (): HTMLVideoElement | null =>
+    libmediaFacadeRef.current ?? videoRef.current
+
+  /** 把已注册的播放事件挂到指定元素上（原生元素与门面共用一套处理函数） */
+  const attachMediaHandlers = (element: HTMLVideoElement | null) => {
+    const handlers = mediaHandlersRef.current
+    if (!element || !handlers) {
+      return
+    }
+    Object.entries(handlers).forEach(([type, handler]) => {
+      element.addEventListener(type, handler)
+    })
+  }
+
+  /** 解绑播放事件 */
+  const detachMediaHandlers = (element: HTMLVideoElement | null) => {
+    const handlers = mediaHandlersRef.current
+    if (!element || !handlers) {
+      return
+    }
+    Object.entries(handlers).forEach(([type, handler]) => {
+      element.removeEventListener(type, handler)
+    })
+  }
   
   // 字幕和音轨菜单显示状态
+  const [showSettingsMenu, setShowSettingsMenu] = useState(false)
+  const [enginePreference, setEnginePreference] = useState<PlaybackStrategyPreference>(() =>
+    readEnginePreference()
+  )
+  const settingsMenuRef = useRef<HTMLDivElement>(null)
+  const settingsButtonRef = useRef<HTMLButtonElement>(null)
   const [showSubtitleMenu, setShowSubtitleMenu] = useState(false)
   const [showAudioMenu, setShowAudioMenu] = useState(false)
   const [showSubtitleSearchDialog, setShowSubtitleSearchDialog] = useState(false)
@@ -271,6 +368,7 @@ export function VideoPlayer({
   const containerRef = useRef<HTMLDivElement>(null)
   // 智能字幕检测 - 使用 useMemo 优化性能
   const availableSubtitles = useMemo(() => {
+    // 内封字幕只能从原生 <video> 的 textTracks 读取（libmedia 模式下字幕由引擎渲染）
     const videoElement = videoRef.current
 
     if (!videoElement) {
@@ -403,6 +501,109 @@ export function VideoPlayer({
     }
   }
 
+  /** 销毁 libmedia 会话并切回原生视频元素 */
+  const disposeLibmediaSession = () => {
+    const handle = libmediaHandleRef.current
+    if (handle) {
+      libmediaHandleRef.current = null
+      videoServiceRef.current.attachLibmediaHandle(null)
+      void handle.destroy()
+    }
+    libmediaFacadeRef.current = null
+  }
+
+  /** 选择播放内核：原生优先，只有浏览器确实解不了且用户启用了软解才走 libmedia */
+  const resolveEngineDecision = async () => {
+    const source = mediaItem.mediaSources?.[0]
+    const videoStream = source?.mediaStreams?.find((stream) => stream.type === 'Video')
+    const codec = videoStream?.codec
+
+    let nativeVideoSupported: boolean | undefined
+    if (codec) {
+      try {
+        const capability = await probeVideoCapability({
+          codec,
+          width: videoStream?.width,
+          height: videoStream?.height,
+          bitrate: videoStream?.bitRate,
+          framerate: videoStream?.averageFrameRate,
+          bitDepth: videoStream?.bitDepth,
+        })
+        nativeVideoSupported = capability.supported
+      } catch {
+        nativeVideoSupported = undefined
+      }
+    }
+
+    const decision = decidePlaybackStrategy({
+      libmediaEnabled: runtimeConfig.libmediaEnabled,
+      preference: readEnginePreference(),
+      videoCodec: codec,
+      nativeVideoSupported,
+      serverCanTranscode: source?.supportsTranscoding,
+      libmediaReady: true,
+    })
+
+    // 该编码此前软解失败过（缺解码器 / 取流被拦），不再重试
+    if (
+      decision.strategy === 'libmedia' &&
+      codec &&
+      libmediaFailureRef.current.has(codec.toLowerCase())
+    ) {
+      return {
+        strategy: 'native' as const,
+        reason: `${codec} 的客户端软解此前失败过，改为原生播放`,
+      }
+    }
+
+    return decision
+  }
+
+  /**
+   * 建立客户端软解会话。
+   *
+   * 只做码流协商（prepareStreamForClientDecode）+ 创建 libmedia 实例，
+   * 播放/暂停/seek/音量/时间全部由 videoService 转发到门面，
+   * 因此上层 UI 与弹幕、进度上报无需感知内核变化。
+   */
+  const initializeLibmediaSession = async (overrides: Partial<PlaybackOptions>) => {
+    const container = videoContainerRef.current
+    if (!container) {
+      throw new Error('播放容器不存在')
+    }
+
+    const videoService = videoServiceRef.current
+    const options = getBasePlaybackOptions(overrides)
+
+    disposeLibmediaSession()
+
+    const prepared = await videoService.prepareStreamForClientDecode(mediaItem, options)
+
+    const handle = await createLibmediaPlayback({
+      container,
+      url: prepared.streamUrl,
+      startTimeSeconds: (options.startPositionTicks ?? 0) / 10000000,
+    })
+
+    libmediaHandleRef.current = handle
+    libmediaFacadeRef.current = handle.videoElement
+    videoService.attachLibmediaHandle(handle)
+    // 把同一套播放事件挂到门面上（原生元素在 libmedia 模式下不再产生事件）
+    attachMediaHandlers(handle.videoElement)
+
+    console.log('[播放内核] 已启用客户端软解（libmedia）', {
+      url: prepared.streamUrl,
+      ...handle.getPipelineInfo(),
+    })
+
+    return {
+      streamUrl: prepared.streamUrl,
+      playSessionId: prepared.playSessionId,
+      mediaSourceId: prepared.mediaSourceId,
+      playMethod: prepared.playMethod,
+    }
+  }
+
   const initializePlaybackSession = async (
     playbackOverrides: Partial<PlaybackOptions> = {},
     behavior: {
@@ -412,15 +613,55 @@ export function VideoPlayer({
       announceStart?: boolean
     } = {}
   ) => {
-    const videoElement = videoRef.current
     const videoService = videoServiceRef.current
 
-    if (!videoElement) {
+    if (!videoRef.current) {
       throw new Error('视频元素不存在')
     }
 
     setError(null)
     setTechnicalDetails(null)
+
+    // 先决定内核：原生（硬解/服务端转码）还是客户端 wasm 软解
+    const engineDecision = await resolveEngineDecision()
+    console.log('[播放内核] 决策', engineDecision)
+    setActiveEngine(engineDecision.strategy)
+
+    let sessionInfo:
+      | Awaited<ReturnType<typeof initializeLibmediaSession>>
+      | Awaited<ReturnType<typeof videoService.initializePlayback>>
+
+    if (engineDecision.strategy === 'libmedia') {
+      try {
+        sessionInfo = await initializeLibmediaSession(playbackOverrides)
+      } catch (error) {
+        // 软解启动失败（解码器缺失 / 取流被 CORS 拦 / wasm 初始化失败）时自动回退原生，
+        // 并把该编码记入黑名单，避免每次切集都重试一遍。
+        console.error('[播放内核] 客户端软解启动失败，自动回退原生播放', error)
+        const codec = mediaItem.mediaSources?.[0]?.mediaStreams?.find(
+          (stream) => stream.type === 'Video'
+        )?.codec
+        if (codec) {
+          libmediaFailureRef.current.add(codec.toLowerCase())
+        }
+        setTechnicalDetails('客户端软解启动失败，已回退原生播放')
+        setActiveEngine('native')
+        disposeLibmediaSession()
+        sessionInfo = await videoService.initializePlayback(
+          videoRef.current,
+          mediaItem,
+          getBasePlaybackOptions(playbackOverrides)
+        )
+      }
+    } else {
+      // 切回原生内核时，先释放可能存在的 libmedia 会话
+      disposeLibmediaSession()
+      sessionInfo = await videoService.initializePlayback(
+        videoRef.current,
+        mediaItem,
+        getBasePlaybackOptions(playbackOverrides)
+      )
+    }
 
     if (!progressTrackerRef.current && serverUrl && accessToken) {
       const apiClient = createEmbyClient({
@@ -437,13 +678,8 @@ export function VideoPlayer({
       })
     }
 
-    const sessionInfo = await videoService.initializePlayback(
-      videoElement,
-      mediaItem,
-      getBasePlaybackOptions(playbackOverrides)
-    )
-
     sessionInfoRef.current = sessionInfo
+    setPlaybackSessionVersion((version) => version + 1)
     const streamSelection = syncSelectedStreamsFromService()
     setCurrentItem(mediaItem, sessionInfo.playSessionId, sessionInfo.playMethod)
 
@@ -454,6 +690,7 @@ export function VideoPlayer({
 
       const details = [
         `播放方法: ${sessionInfo.playMethod}`,
+        `内核: ${engineDecision.strategy === 'libmedia' ? '客户端软解' : '原生'}`,
         videoStream ? `视频: ${videoStream.codec} ${videoStream.width}x${videoStream.height}` : '',
         audioStream ? `音频: ${audioStream.codec} ${audioStream.channels}声道` : '',
         currentMediaSource.bitrate
@@ -519,7 +756,7 @@ export function VideoPlayer({
     )
     setSubtitleDelaySeconds(videoServiceRef.current.getSubtitleDelay())
 
-    const videoElement = videoRef.current
+    const videoElement = getActiveMediaElement()
     const videoService = videoServiceRef.current
 
     if (!videoElement) {
@@ -693,16 +930,24 @@ export function VideoPlayer({
       }
     }
 
+    // 事件处理函数登记：原生元素与 libmedia 时间轴门面共用同一套处理函数
+    mediaHandlersRef.current = {
+      play: handlePlay as EventListener,
+      pause: handlePause as EventListener,
+      timeupdate: handleTimeUpdate as EventListener,
+      seeked: handleSeeked as EventListener,
+      volumechange: handleVolumeChange as EventListener,
+      ended: handleEnded as EventListener,
+      loadedmetadata: handleLoadedMetadata as EventListener,
+      canplay: handleCanPlay as EventListener,
+      error: handleVideoError as EventListener,
+    }
+
     // 先在原生 video 元素上注册事件监听器（在初始化之前）
-    videoElement.addEventListener('play', handlePlay)
-    videoElement.addEventListener('pause', handlePause)
-    videoElement.addEventListener('timeupdate', handleTimeUpdate)
-    videoElement.addEventListener('seeked', handleSeeked)
-    videoElement.addEventListener('volumechange', handleVolumeChange)
-    videoElement.addEventListener('ended', handleEnded)
-    videoElement.addEventListener('loadedmetadata', handleLoadedMetadata)
-    videoElement.addEventListener('canplay', handleCanPlay)
-    videoElement.addEventListener('error', handleVideoError)
+    attachMediaHandlers(videoElement)
+
+    // 告知服务层：ASS/SSA 由客户端 libass 渲染，不要再挂成无法解析的 <track>
+    videoService.setLibassSubtitleRendering(runtimeConfig.libassEnabled)
 
     // 初始化播放
     const initPlayback = async () => {
@@ -747,21 +992,120 @@ export function VideoPlayer({
       }
 
       // 移除原生事件监听
-      videoElement.removeEventListener('play', handlePlay)
-      videoElement.removeEventListener('pause', handlePause)
-      videoElement.removeEventListener('timeupdate', handleTimeUpdate)
-      videoElement.removeEventListener('seeked', handleSeeked)
-      videoElement.removeEventListener('volumechange', handleVolumeChange)
-      videoElement.removeEventListener('ended', handleEnded)
-      videoElement.removeEventListener('loadedmetadata', handleLoadedMetadata)
-      videoElement.removeEventListener('canplay', handleCanPlay)
-      videoElement.removeEventListener('error', handleVideoError)
+      detachMediaHandlers(videoElement)
+      if (libmediaFacadeRef.current) {
+        detachMediaHandlers(libmediaFacadeRef.current)
+      }
+      libmediaFacadeRef.current = null
+      mediaHandlersRef.current = null
       
       // 清理播放器
       videoService.dispose()
       clearPlayback()
     }
   }, [mediaItem.id, startPositionTicks, serverUrl, serverType, accessToken, user?.id])
+
+  // ---------------------------------------------------------------------------
+  // ASS/SSA 字幕：用客户端 libass（JASSUB）渲染，保住特效/定位/字体/卡拉OK
+  //
+  // 只处理「服务端字幕流」；在线字幕（assrt）在 handleApplyOnlineSubtitle 里
+  // 单独管理生命周期，靠 assRendererSourceRef 区分，避免被这里误销毁。
+  // ---------------------------------------------------------------------------
+  useEffect(() => {
+    if (!runtimeConfig.libassEnabled) {
+      return
+    }
+
+    // libmedia 模式自带 libass 渲染（subtitleRenderer: 'auto'），且门面不是真实 video 元素
+    if (videoServiceRef.current.isLibmediaMode()) {
+      return
+    }
+
+    // JASSUB 需要真实 <video> 元素（requestVideoFrameCallback / videoWidth），不能用门面
+    const videoElement = videoRef.current
+    const videoService = videoServiceRef.current
+
+    if (!videoElement || selectedSubtitleTrack < 0) {
+      return
+    }
+
+    // 自定义轨（在线字幕）由应用处自己管理
+    if (videoService.isCustomSubtitleTrackIndex(selectedSubtitleTrack)) {
+      return
+    }
+
+    const streamInfo = videoService.getSubtitleStreamInfo(selectedSubtitleTrack)
+    if (!streamInfo || !shouldUseLibassRenderer(streamInfo.codec) || !streamInfo.rawDeliveryUrl) {
+      return
+    }
+
+    let cancelled = false
+    const controller = new AbortController()
+
+    const setupRenderer = async () => {
+      // libass 跑在 wasm 里，没有系统字体：先用服务端 fallback 字体，再叠加运行时配置
+      const serverFonts = await fetchServerFallbackFonts({
+        serverUrl: serverUrl || '',
+        apiKey: accessToken || undefined,
+        signal: controller.signal,
+      })
+
+      if (cancelled) {
+        return
+      }
+
+      const handle = await createAssRenderer({
+        video: videoElement,
+        subUrl: streamInfo.rawDeliveryUrl,
+        fonts: mergeFontSources(serverFonts, runtimeConfig.libassFontUrls),
+        delaySeconds: videoService.getSubtitleDelay(),
+        signal: controller.signal,
+      })
+
+      if (cancelled || !handle) {
+        return
+      }
+
+      assRendererRef.current?.destroy()
+      assRendererRef.current = handle
+      assRendererSourceRef.current = 'server'
+      console.log('[字幕] 已启用客户端 libass 渲染', {
+        codec: streamInfo.codec,
+        streamIndex: streamInfo.index,
+        serverFontCount: serverFonts.length,
+        runtimeFontCount: runtimeConfig.libassFontUrls.length,
+      })
+    }
+
+    void setupRenderer()
+
+    return () => {
+      cancelled = true
+      controller.abort()
+      if (assRendererSourceRef.current === 'server') {
+        assRendererRef.current?.destroy()
+        assRendererRef.current = null
+        assRendererSourceRef.current = null
+      }
+    }
+  }, [selectedSubtitleTrack, playbackSessionVersion, serverUrl, accessToken])
+
+  // 字幕延迟同步到 libass 实例
+  useEffect(() => {
+    assRendererRef.current?.setDelaySeconds(subtitleDelaySeconds)
+  }, [subtitleDelaySeconds])
+
+  // 全屏 / 宽高比切换后重排字幕画布（JASSUB 自带 ResizeObserver，这里只是加速纠正）
+  useEffect(() => {
+    assRendererRef.current?.resize()
+  }, [isFullscreen, aspectRatioMode])
+
+  /** 销毁当前 libass 实例（在线字幕切换/关闭时调用） */
+  const disposeAssRenderer = () => {
+    assRendererRef.current?.destroy()
+    assRendererRef.current = null
+    assRendererSourceRef.current = null
+  }
 
   // 处理自定义播放按钮点击
   const handlePlayButtonClick = () => {
@@ -821,7 +1165,7 @@ export function VideoPlayer({
   }
 
   const handleProgressMouseUp = () => {
-    const videoElement = videoRef.current
+    const videoElement = getActiveMediaElement()
     
     if (!videoElement) {
       isDraggingProgressRef.current = false // 重置 ref
@@ -888,7 +1232,7 @@ export function VideoPlayer({
 
   // 快进/快退
   const seekBySeconds = (seconds: number) => {
-    const videoElement = videoRef.current
+    const videoElement = getActiveMediaElement()
     if (!videoElement) return
 
     const totalDuration =
@@ -945,7 +1289,7 @@ export function VideoPlayer({
   useEffect(() => {
     const calculateSize = () => {
       const container = containerRef.current
-      const videoElement = videoRef.current
+      const videoElement = getActiveMediaElement()
       if (!container) return
       
       // 获取容器的可用高度
@@ -982,7 +1326,7 @@ export function VideoPlayer({
     window.addEventListener('resize', calculateSize)
     
     // 监听视频元数据加载完成事件（用于 auto 模式）
-    const videoElement = videoRef.current
+    const videoElement = getActiveMediaElement()
     if (videoElement) {
       videoElement.addEventListener('loadedmetadata', calculateSize)
     }
@@ -1036,6 +1380,8 @@ export function VideoPlayer({
 
     if (streamIndex === -1 && videoServiceRef.current.isCustomSubtitleTrackIndex(selectedSubtitleTrack)) {
       videoServiceRef.current.setSubtitleTrack(-1)
+      // 关闭自定义字幕时同步销毁 libass 实例（在线 ASS 走的是这条路）
+      disposeAssRenderer()
       setSelectedSubtitleTrack(-1)
       setShowSubtitleMenu(false)
       await reportProgress('SubtitleTrackChange')
@@ -1078,6 +1424,32 @@ export function VideoPlayer({
   const handleSubtitleDelayAdjust = (deltaSeconds: number) => {
     const nextDelay = videoServiceRef.current.adjustSubtitleDelay(deltaSeconds)
     setSubtitleDelaySeconds(nextDelay)
+  }
+
+  /** 切换播放内核偏好：写入本地存储并重建播放会话 */
+  const handleEnginePreferenceChange = async (preference: PlaybackStrategyPreference) => {
+    setEnginePreference(preference)
+    try {
+      window.localStorage.setItem(ENGINE_PREFERENCE_KEY, preference)
+    } catch {
+      // 隐私模式下 localStorage 可能不可用
+    }
+    setShowSettingsMenu(false)
+    setError(null)
+
+    if (preference === 'libmedia' && !runtimeConfig.libmediaEnabled) {
+      setError('当前部署未启用客户端软解（需要 VITE_LIBMEDIA_ENABLED=true），已按自动策略播放')
+    }
+
+    try {
+      await initializePlaybackSession(
+        { startPositionTicks: videoServiceRef.current.getCurrentPositionTicks() },
+        { autoResume: isPlaying, reportStart: false, announceStart: false }
+      )
+    } catch (error) {
+      console.error('切换播放内核失败:', error)
+      setError('切换播放内核失败，请重试')
+    }
   }
 
   const handleSubtitleDelayReset = () => {
@@ -1123,6 +1495,12 @@ export function VideoPlayer({
       throw new Error('当前字幕格式暂不支持直接应用')
     }
 
+    // 客户端软解模式下没有 video.js 实例，外挂字幕（<track> 与 JASSUB）都挂不上：
+    // libmedia 的外挂字幕需要在 load 时通过 externalSubtitles 传入，属于后续工作。
+    if (videoServiceRef.current.isLibmediaMode()) {
+      throw new Error('客户端软解模式下暂不支持挂载外部字幕，请改用片源自带字幕或关闭本地软解')
+    }
+
     // 优先直接请求 assrt 原始 URL（签名绑定请求 IP，nginx 代理会导致 IP 不匹配）
     // 若 CORS 失败则回退走代理
     const fetchSubtitleFile = async (): Promise<Response> => {
@@ -1149,18 +1527,62 @@ export function VideoPlayer({
 
     const subtitleBuffer = await response.arrayBuffer()
     const subtitleText = decodeSubtitleBuffer(subtitleBuffer)
+    const trackLabel = `${subtitle.language} · ${preferredFile.fileName}`
+    // ASS 渲染同样需要真实 video 元素；libmedia 模式交给引擎自带的 libass
+    const videoElement = videoServiceRef.current.isLibmediaMode() ? null : videoRef.current
+    const videoService = videoServiceRef.current
+
+    // ASS/SSA：交给客户端 libass（JASSUB）渲染。
+    // 原路径是「服务端转 VTT + 前端删掉所有 {} 覆盖标签」，特效/定位/字体会全部丢失。
+    if (videoElement && runtimeConfig.libassEnabled && shouldUseLibassRenderer(subtitleFormat)) {
+      const serverFonts = await fetchServerFallbackFonts({
+        serverUrl: serverUrl || '',
+        apiKey: accessToken || undefined,
+      })
+
+      const handle = await createAssRenderer({
+        video: videoElement,
+        subContent: subtitleText,
+        fonts: mergeFontSources(serverFonts, runtimeConfig.libassFontUrls),
+        delaySeconds: videoService.getSubtitleDelay(),
+      })
+
+      if (handle) {
+        disposeAssRenderer()
+        assRendererRef.current = handle
+        assRendererSourceRef.current = 'online'
+
+        const trackIndex = videoService.registerClientRenderedSubtitleTrack({
+          label: trackLabel,
+          language: subtitle.language,
+          codec: subtitleFormat,
+        })
+
+        setSelectedSubtitleTrack(trackIndex)
+        setSubtitleDelaySeconds(videoService.getSubtitleDelay())
+        setError(null)
+        console.log('[字幕] 在线 ASS 字幕已交给客户端 libass 渲染', {
+          format: subtitleFormat,
+          fontCount: serverFonts.length + runtimeConfig.libassFontUrls.length,
+        })
+        return
+      }
+
+      console.warn('[字幕] libass 初始化失败，回退到 VTT 方案')
+    }
+
     const vttContent = convertSubtitleTextToVtt(subtitleText, subtitleFormat)
     const objectUrl = URL.createObjectURL(new Blob([vttContent], { type: 'text/vtt' }))
-    const appliedTrackIndex = await videoServiceRef.current.loadCustomSubtitleTrack({
+    const appliedTrackIndex = await videoService.loadCustomSubtitleTrack({
       src: objectUrl,
       objectUrl,
-      label: `${subtitle.language} · ${preferredFile.fileName}`,
+      label: trackLabel,
       language: subtitle.language,
       codec: 'vtt',
     })
 
     setSelectedSubtitleTrack(appliedTrackIndex)
-    setSubtitleDelaySeconds(videoServiceRef.current.getSubtitleDelay())
+    setSubtitleDelaySeconds(videoService.getSubtitleDelay())
     setError(null)
   }
 
@@ -1230,7 +1652,7 @@ export function VideoPlayer({
       setIsFullscreen(!!document.fullscreenElement)
 
       // 全屏切换后同步一次真实播放状态，避免弹幕暂停状态卡住
-      const videoElement = videoRef.current
+      const videoElement = getActiveMediaElement()
       if (videoElement) {
         setIsPlaying(!videoElement.paused && !videoElement.ended)
       }
@@ -1302,13 +1724,21 @@ export function VideoPlayer({
       if (showAudioMenu && !clickedAudioArea) {
         setShowAudioMenu(false)
       }
+
+      const clickedSettingsArea =
+        !!target &&
+        (settingsMenuRef.current?.contains(target) ||
+          settingsButtonRef.current?.contains(target))
+      if (showSettingsMenu && !clickedSettingsArea) {
+        setShowSettingsMenu(false)
+      }
     }
 
-    if (showSubtitleMenu || showAudioMenu) {
+    if (showSubtitleMenu || showAudioMenu || showSettingsMenu) {
       document.addEventListener('mousedown', handleClickOutside)
       return () => document.removeEventListener('mousedown', handleClickOutside)
     }
-  }, [showSubtitleMenu, showAudioMenu])
+  }, [showSubtitleMenu, showAudioMenu, showSettingsMenu])
 
   // 切换弹幕显示
   const toggleDanmaku = () => {
@@ -1440,6 +1870,7 @@ export function VideoPlayer({
       <div className="flex w-full min-w-0 flex-col">
       {/* 视频播放器容器 */}
       <div 
+        ref={videoContainerRef}
         className="relative bg-black overflow-hidden cursor-pointer flex-shrink-0 flex items-center justify-center" 
         style={{ 
           width: '100%',
@@ -1474,6 +1905,16 @@ export function VideoPlayer({
           />
         )}
         
+        {/* 客户端软解提示：让用户知道当前是本地解码（CPU 占用会明显更高） */}
+        {activeEngine === 'libmedia' && (
+          <div
+            className="absolute top-4 left-4 px-2 py-1 bg-amber-500/80 text-black text-xs rounded backdrop-blur-sm pointer-events-none"
+            title="浏览器无法直接解码该编码，正在用客户端 wasm 软解（更吃 CPU，但不占用服务器转码）"
+          >
+            本地软解
+          </div>
+        )}
+
         {/* 弹幕加载提示 */}
         {danmakuSettings.enabled && (isMatching || isLoadingDanmaku) && (
           <div className="absolute top-4 right-4 px-3 py-2 bg-black/70 text-white/80 text-sm rounded-lg backdrop-blur-sm">
@@ -1945,13 +2386,55 @@ export function VideoPlayer({
                   )}
                 </button>
 
-                {/* 设置按钮 */}
-                <button
-                  className="hidden h-8 w-8 items-center justify-center rounded-full transition-all duration-200 hover:scale-105 hover:bg-white/[0.1] active:scale-95 xl:flex xl:h-9 xl:w-9"
-                  title="设置"
-                >
-                  <Settings className="w-5 h-5 text-white/85" />
-                </button>
+                {/* 设置按钮 + 播放内核菜单 */}
+                <div className="relative" ref={settingsMenuRef}>
+                  <button
+                    ref={settingsButtonRef}
+                    onClick={() => setShowSettingsMenu((open) => !open)}
+                    className="hidden h-8 w-8 items-center justify-center rounded-full transition-all duration-200 hover:scale-105 hover:bg-white/[0.1] active:scale-95 xl:flex xl:h-9 xl:w-9"
+                    title="设置"
+                  >
+                    <Settings className="w-5 h-5 text-white/85" />
+                  </button>
+
+                  {showSettingsMenu && (
+                    <div className="absolute bottom-full right-0 mb-2 w-64 rounded-lg bg-black/90 p-3 text-left text-sm text-white shadow-lg backdrop-blur-sm">
+                      <div className="mb-1 font-medium">播放内核</div>
+                      <p className="mb-2 text-xs text-white/60">
+                        浏览器解不了片源编码时，可用客户端软解替代服务端转码（更吃本地 CPU，建议仅弱服务器开启）
+                      </p>
+
+                      {[
+                        { value: 'auto' as const, label: '自动（推荐）', hint: '能原生解就原生，解不了才软解' },
+                        { value: 'native' as const, label: '原生播放', hint: '始终使用 video.js + 浏览器解码' },
+                        { value: 'libmedia' as const, label: '本地软解', hint: '始终尝试客户端 wasm 软解' },
+                      ].map((option) => (
+                        <button
+                          key={option.value}
+                          onClick={() => void handleEnginePreferenceChange(option.value)}
+                          className={`block w-full rounded px-2 py-1.5 text-left transition-colors ${
+                            enginePreference === option.value ? 'bg-white/15' : 'hover:bg-white/10'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between">
+                            <span>{option.label}</span>
+                            {enginePreference === option.value && <span className="text-xs">✓</span>}
+                          </div>
+                          <div className="text-xs text-white/50">{option.hint}</div>
+                        </button>
+                      ))}
+
+                      <div className="mt-2 border-t border-white/10 pt-2 text-xs text-white/60">
+                        当前：{activeEngine === 'libmedia' ? '本地软解' : '原生播放'}
+                        {!runtimeConfig.libmediaEnabled && (
+                          <div className="mt-1 text-amber-400/90">
+                            客户端软解未启用（需 VITE_LIBMEDIA_ENABLED=true）
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
 
                 {/* 全屏按钮 */}
                 <button

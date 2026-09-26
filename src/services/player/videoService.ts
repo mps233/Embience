@@ -11,9 +11,15 @@ import type { MediaItem, MediaSource } from '@/types/emby'
 import type { PlaybackOptions, AudioTrack, SubtitleTrack, PlayMethod } from '@/types/player'
 import { createEmbyClient } from '@/services/api/embyClient'
 import {
+  formatCapabilitySummary,
+  getBrowserCapabilitySnapshot,
+  type BrowserCapabilitySnapshot,
+} from '@/services/player/capabilityProbe'
+import { shouldUseLibassRenderer } from '@/services/subtitles/assRenderer'
+import type { LibmediaPlaybackHandle } from '@/services/player/libmediaEngine'
+import {
   getApiBaseUrl,
   getCompatibleTokenQueryParams,
-  getTokenHeaderName,
   type MediaServerType,
 } from '@/services/api/mediaServer'
 import { STORAGE_KEYS } from '@/utils/constants'
@@ -85,6 +91,30 @@ export class VideoService {
   private serverUrl: string
   private accessToken: string
   private serverType: MediaServerType
+  /** 浏览器解码能力探测结果（惰性获取并缓存整个实例生命周期） */
+  private capabilitySnapshot: BrowserCapabilitySnapshot | null = null
+  /**
+   * 是否由客户端 libass（JASSUB）渲染 ASS/SSA 字幕。
+   * 开启时不把 ASS 挂成 `<track>`（浏览器无法渲染 ASS，会静默失败），
+   * 改由播放器组件用 JASSUB 处理。
+   */
+  private libassSubtitleRendering = true
+  /**
+   * 客户端软解（libmedia）播放句柄。
+   * 一旦注入，传输类方法（play/pause/seek/volume/time）会转发给它，
+   * 这样上层 UI 不需要知道底层换成了 canvas 渲染。
+   */
+  private libmediaHandle: LibmediaPlaybackHandle | null = null
+
+  /** 由播放器组件在初始化前设置：是否启用客户端 ASS 渲染 */
+  setLibassSubtitleRendering(enabled: boolean): void {
+    this.libassSubtitleRendering = enabled
+  }
+
+  /** 当前是否由客户端渲染 ASS 字幕 */
+  isLibassSubtitleRendering(): boolean {
+    return this.libassSubtitleRendering
+  }
 
   constructor(serverUrl: string, accessToken: string, serverType: MediaServerType = 'emby') {
     this.serverUrl = serverUrl
@@ -108,6 +138,209 @@ export class VideoService {
     }
 
     console.warn(`[${scope}] ${message}`)
+  }
+
+  /**
+   * 获取（并缓存）浏览器解码能力快照。
+   *
+   * 探测失败时返回 null —— 调用方必须按「保守声明」处理，
+   * 而不是退回「什么都能播」的乐观声明（那会导致每次播放都先失败一次）。
+   */
+  async ensureCapabilitySnapshot(): Promise<BrowserCapabilitySnapshot | null> {
+    if (this.capabilitySnapshot) {
+      return this.capabilitySnapshot
+    }
+
+    try {
+      const snapshot = await getBrowserCapabilitySnapshot()
+      this.capabilitySnapshot = snapshot
+      this.logInfo('能力探测', formatCapabilitySummary(snapshot), {
+        mediaCapabilities: snapshot.mediaCapabilities,
+        videoDecoder: snapshot.videoDecoder,
+        mediaSource: snapshot.mediaSource,
+        hevcProbe: snapshot.hevc.probeCodec,
+        hevcSource: snapshot.hevc.source,
+        hevc10bitSource: snapshot.hevc10bit.source,
+      })
+      return snapshot
+    } catch (error) {
+      this.logWarn('能力探测', '探测失败，将按保守能力声明（仅 h264）', error)
+      return null
+    }
+  }
+
+  /** 最近一次能力探测的摘要（供 UI 展示，可能为 null） */
+  getCapabilitySummary(): string | null {
+    return this.capabilitySnapshot ? formatCapabilitySummary(this.capabilitySnapshot) : null
+  }
+
+  /**
+   * 注入客户端软解（libmedia）播放句柄。
+   *
+   * 注入后：
+   *   - 传输类方法（play/pause/seek/volume/静音/时间）全部转发给 libmedia，
+   *     上层 UI 无需改动；
+   *   - 不再创建 video.js 播放器。
+   */
+  attachLibmediaHandle(handle: LibmediaPlaybackHandle | null): void {
+    this.libmediaHandle = handle
+  }
+
+  /** 当前是否由客户端软解接管 */
+  isLibmediaMode(): boolean {
+    return this.libmediaHandle !== null
+  }
+
+  /**
+   * 客户端软解路径的播放方法选择：
+   * 优先 DirectPlay（原码流，客户端解码），其次 DirectStream，最后才 Transcode。
+   */
+  private pickClientDecodePlayMethod(mediaSource: MediaSource): PlayMethod {
+    if (mediaSource.supportsDirectPlay) {
+      return 'DirectPlay'
+    }
+    if (mediaSource.supportsDirectStream) {
+      return 'DirectStream'
+    }
+    if (mediaSource.supportsTranscoding) {
+      return 'Transcode'
+    }
+    return 'DirectPlay'
+  }
+
+  /**
+   * 为「客户端软解」准备码流：只做协商，不初始化 video.js。
+   *
+   * 与 initializePlayback 的差异：
+   *   - 不创建播放器（由调用方创建 libmedia 实例）；
+   *   - 播放方法优先直连，避免服务端转码；
+   *   - 默认让服务器代理字节（proxyThroughServer），因为 libmedia 取流对 CORS 是硬要求，
+   *     而 STRM 网盘直链在 302 后通常没有 CORS 头（原生 <video> 能播、libmedia 播不了）。
+   */
+  async prepareStreamForClientDecode(
+    mediaItem: MediaItem,
+    options: PlaybackOptions = {}
+  ): Promise<{
+    streamUrl: string
+    playSessionId: string
+    mediaSourceId: string
+    playMethod: PlayMethod
+  }> {
+    await this.testServerConnection()
+    await this.ensureCapabilitySnapshot()
+
+    const mediaSource = this.selectBestMediaSource(mediaItem)
+    if (!mediaSource) {
+      throw new Error('没有可用的媒体源')
+    }
+
+    const requestedPlaySessionId = this.generatePlaySessionId()
+    const resolvedOptions = this.resolvePlaybackOptions(mediaSource, options)
+    const negotiated = await this.getPlaybackInfo(
+      mediaItem.id,
+      mediaSource,
+      resolvedOptions,
+      requestedPlaySessionId
+    )
+
+    const effectiveMediaSource = negotiated?.mediaSource || mediaSource
+    const effectivePlaySessionId = negotiated?.playSessionId || requestedPlaySessionId
+    const effectiveOptions = this.resolvePlaybackOptions(effectiveMediaSource, resolvedOptions)
+
+    this.currentMediaSource = effectiveMediaSource
+    this.currentAudioStreamIndex = effectiveOptions.audioStreamIndex
+    this.currentSubtitleStreamIndex = effectiveOptions.subtitleStreamIndex
+
+    const playMethod = this.pickClientDecodePlayMethod(effectiveMediaSource)
+    const streamUrl = this.buildStreamUrl(
+      mediaItem.id,
+      effectiveMediaSource,
+      // 客户端软解默认走服务器代理取流，绕开网盘直链的 CORS 限制
+      { ...effectiveOptions, proxyThroughServer: options.proxyThroughServer !== false },
+      effectivePlaySessionId,
+      playMethod
+    )
+
+    this.currentPlayMethod = playMethod
+    this.logInfo('客户端软解', '码流协商完成', {
+      playMethod,
+      mediaSourceId: effectiveMediaSource.id,
+      streamUrl,
+    })
+
+    return {
+      streamUrl,
+      playSessionId: effectivePlaySessionId,
+      mediaSourceId: effectiveMediaSource.id,
+      playMethod,
+    }
+  }
+
+  /**
+   * 把探测结果转成 DeviceProfile 需要的「直连视频编码声明」。
+   *
+   * 关键点：
+   *  - 探测不可用时只声明 h264（保守），避免声明了 hevc/av1 却解不了，
+   *    导致一次必然失败的 DirectPlay 之后才回退转码；
+   *  - HEVC 分 8bit / 10bit 两个能力位：只支持 Main 的机器上声明 hevc 的同时，
+   *    追加 `VideoBitDepth <= 8` 的 CodecProfile 条件，让服务端不要下发 10bit 直连；
+   *  - 全部不支持时回退 h264，让服务端走转码。
+   */
+  private resolveDirectPlayVideoCapabilities(): {
+    codecs: string
+    mkvCodecs: string
+    codecProfiles: Record<string, unknown>[]
+  } {
+    const snapshot = this.capabilitySnapshot
+
+    if (!snapshot) {
+      return { codecs: 'h264', mkvCodecs: 'h264', codecProfiles: [] }
+    }
+
+    const codecs: string[] = []
+    const codecProfiles: Record<string, unknown>[] = []
+
+    if (snapshot.h264.supported) {
+      codecs.push('h264')
+    }
+
+    if (snapshot.hevc.supported) {
+      codecs.push('hevc')
+      if (!snapshot.hevc10bit.supported) {
+        codecProfiles.push({
+          Type: 'Video',
+          Codec: 'hevc',
+          Conditions: [
+            {
+              Condition: 'LessThanEqual',
+              Property: 'VideoBitDepth',
+              Value: '8',
+              IsRequired: true,
+            },
+          ],
+        })
+      }
+    }
+
+    if (snapshot.av1.supported) {
+      codecs.push('av1')
+    }
+
+    const mkvCodecs = [...codecs]
+    if (snapshot.vp9.supported) {
+      mkvCodecs.push('vp9')
+    }
+
+    if (codecs.length === 0) {
+      // 兜底：声明 h264，让服务端转码出一条一定能播的流
+      return { codecs: 'h264', mkvCodecs: 'h264', codecProfiles: [] }
+    }
+
+    return {
+      codecs: codecs.join(','),
+      mkvCodecs: mkvCodecs.join(','),
+      codecProfiles,
+    }
   }
 
   /**
@@ -139,6 +372,9 @@ export class VideoService {
   }> {
     // 首先测试服务器连接
     await this.testServerConnection()
+
+    // 探测浏览器真实解码能力，避免 DeviceProfile 里「乐观声明」导致的必然失败
+    await this.ensureCapabilitySnapshot()
 
     // 选择最佳媒体源
     const mediaSource = this.selectBestMediaSource(mediaItem)
@@ -199,15 +435,17 @@ export class VideoService {
   private async testServerConnection(): Promise<void> {
     try {
       const baseUrl = this.getBaseUrl()
-      const testUrl = `${baseUrl}/System/Info`
-      
+      // 用 api_key 查询参数鉴权，而不是 X-Emby-Token 请求头：
+      // 后者会触发 CORS 预检，而部分服务端（实测 UHD 的 Emby 网关）的
+      // Access-Control-Allow-Headers 并不放行它，会导致连接测试直接失败。
+      const tokenParams = getCompatibleTokenQueryParams(this.accessToken)
+      const testUrl =
+        `${baseUrl}/System/Info?api_key=${encodeURIComponent(tokenParams.api_key)}` +
+        `&ApiKey=${encodeURIComponent(tokenParams.ApiKey)}`
+
       const response = await fetch(testUrl, {
         method: 'GET',
-        headers: {
-          [getTokenHeaderName(this.serverType)]: this.accessToken
-        },
-        timeout: 5000 // 5秒超时
-      } as RequestInit)
+      })
       
       if (!response.ok) {
         throw new Error(`服务器响应错误: ${response.status} ${response.statusText}`)
@@ -571,6 +809,8 @@ export class VideoService {
       ['aac', 'mp3', 'ac3', 'eac3', 'opus'].includes(codec)
     )
     const streamingVideoAudioCodecs = hlsVideoAudioCodecs.length > 0 ? hlsVideoAudioCodecs : ['aac', 'mp3']
+    // 直连编码声明来自真实能力探测，而不是无条件写死 h264,hevc,av1
+    const videoCapabilities = this.resolveDirectPlayVideoCapabilities()
 
     return {
       Name: 'embience-web',
@@ -581,13 +821,13 @@ export class VideoService {
         {
           Container: 'mp4,m4v',
           Type: 'Video',
-          VideoCodec: 'h264,hevc,av1',
+          VideoCodec: videoCapabilities.codecs,
           AudioCodec: supportedVideoAudioCodecs.join(','),
         },
         {
           Container: 'mkv',
           Type: 'Video',
-          VideoCodec: 'h264,hevc,av1,vp9',
+          VideoCodec: videoCapabilities.mkvCodecs,
           AudioCodec: supportedVideoAudioCodecs.join(','),
         },
         {
@@ -692,6 +932,8 @@ export class VideoService {
             },
           ],
         },
+        // 由能力探测得出的补充条件（例如只有 8bit HEVC 硬解的机器限制 VideoBitDepth）
+        ...videoCapabilities.codecProfiles,
       ],
     }
   }
@@ -700,6 +942,8 @@ export class VideoService {
     const supportedVideoAudioCodecs = this.getSupportedVideoAudioCodecs()
     const maxAudioChannels = options.maxAudioChannels ?? 2
     const maxStreamingBitrate = options.maxStreamingBitrate ?? 140000000
+    // 直连编码声明来自真实能力探测，而不是无条件写死 h264,hevc,av1
+    const videoCapabilities = this.resolveDirectPlayVideoCapabilities()
 
     return {
       Name: 'embience-web',
@@ -710,13 +954,13 @@ export class VideoService {
         {
           Container: 'mp4,m4v',
           Type: 'Video',
-          VideoCodec: 'h264,hevc,av1',
+          VideoCodec: videoCapabilities.codecs,
           AudioCodec: supportedVideoAudioCodecs.join(','),
         },
         {
           Container: 'mkv',
           Type: 'Video',
-          VideoCodec: 'h264,hevc,av1,vp9',
+          VideoCodec: videoCapabilities.mkvCodecs,
           AudioCodec: supportedVideoAudioCodecs.join(','),
         },
         {
@@ -820,6 +1064,9 @@ export class VideoService {
         aspectRatio: stream.AspectRatio,
         averageFrameRate: stream.AverageFrameRate,
         bitRate: stream.BitRate,
+        bitDepth: stream.BitDepth,
+        colorTransfer: stream.ColorTransfer,
+        colorPrimaries: stream.ColorPrimaries,
         channels: stream.Channels,
         channelLayout: stream.ChannelLayout,
         sampleRate: stream.SampleRate,
@@ -1168,7 +1415,7 @@ export class VideoService {
     playSessionId: string,
     playMethod: PlayMethod
   ): string {
-    const negotiatedUrl = this.buildNegotiatedPlaybackUrl(mediaSource, playMethod)
+    const negotiatedUrl = this.buildNegotiatedPlaybackUrl(mediaSource, playMethod, options)
     if (negotiatedUrl) {
       this.logInfo('播放流', '使用 PlaybackInfo 返回的协商 URL', negotiatedUrl)
       return negotiatedUrl
@@ -1188,7 +1435,9 @@ export class VideoService {
     params.append('ApiKey', tokenParams.ApiKey)
 
     // 支持外部流（STRM 文件）
-    params.append('EnableRedirection', 'true')
+    // proxyThroughServer 时关闭重定向：让 Emby 自己转发字节，
+    // 这样响应里会带 Access-Control-Allow-Origin，客户端 wasm 软解才取得到流
+    params.append('EnableRedirection', options.proxyThroughServer ? 'false' : 'true')
     params.append('EnableRemoteMedia', 'true')
 
     // 根据播放方法设置参数
@@ -1309,7 +1558,8 @@ export class VideoService {
 
   private buildNegotiatedPlaybackUrl(
     mediaSource: MediaSource,
-    playMethod: PlayMethod
+    playMethod: PlayMethod,
+    options: PlaybackOptions = {}
   ): string | null {
     const rawUrl =
       playMethod === 'Transcode'
@@ -1334,6 +1584,11 @@ export class VideoService {
       url.searchParams.set('ApiKey', tokenParams.ApiKey)
     }
 
+    // 客户端软解需要 CORS：把重定向关掉，让 Emby 代理字节
+    if (options.proxyThroughServer) {
+      url.searchParams.set('EnableRedirection', 'false')
+    }
+
     return url.toString()
   }
 
@@ -1355,6 +1610,11 @@ export class VideoService {
    * 播放
    */
   play(): void {
+    if (this.libmediaHandle) {
+      void this.libmediaHandle.videoElement.play()
+      return
+    }
+
     if (this.player) {
       // 确保取消静音
       this.player.muted(false)
@@ -1382,6 +1642,11 @@ export class VideoService {
    * 暂停
    */
   pause(): void {
+    if (this.libmediaHandle) {
+      this.libmediaHandle.videoElement.pause()
+      return
+    }
+
     if (this.player) {
       this.player.pause()
     }
@@ -1391,6 +1656,12 @@ export class VideoService {
    * 停止并清理资源
    */
   stop(): void {
+    if (this.libmediaHandle) {
+      this.libmediaHandle.videoElement.pause()
+      this.libmediaHandle.videoElement.currentTime = 0
+      return
+    }
+
     if (this.player) {
       this.player.pause()
       this.player.currentTime(0)
@@ -1403,6 +1674,16 @@ export class VideoService {
    * @param positionTicks - 位置（ticks）
    */
   seek(positionTicks: number): void {
+    if (this.libmediaHandle) {
+      const seconds = positionTicks / 10000000
+      const duration = this.libmediaHandle.videoElement.duration
+      const safeSeconds = Number.isFinite(duration)
+        ? Math.max(0, Math.min(seconds, duration))
+        : Math.max(0, seconds)
+      this.libmediaHandle.videoElement.currentTime = safeSeconds
+      return
+    }
+
     if (this.player) {
       const seconds = positionTicks / 10000000
       
@@ -1461,6 +1742,11 @@ export class VideoService {
    * @param level - 音量级别（0-100）
    */
   setVolume(level: number): void {
+    if (this.libmediaHandle) {
+      this.libmediaHandle.videoElement.volume = Math.max(0, Math.min(100, level)) / 100
+      return
+    }
+
     if (this.player) {
       const volume = Math.max(0, Math.min(100, level)) / 100
       this.player.volume(volume)
@@ -1473,6 +1759,11 @@ export class VideoService {
    * @param muted - 是否静音
    */
   setMuted(muted: boolean): void {
+    if (this.libmediaHandle) {
+      this.libmediaHandle.videoElement.muted = muted
+      return
+    }
+
     if (this.player) {
       this.player.muted(muted)
     }
@@ -1726,6 +2017,36 @@ export class VideoService {
     return Math.max(...currentCustomIndexes) + 1
   }
 
+  /**
+   * 注册一条「由客户端渲染」的字幕轨（ASS/SSA 交给 JASSUB）。
+   *
+   * 与 loadCustomSubtitleTrack 的区别：不创建 `<track>` 元素。
+   * 原因：浏览器无法解析 ASS，挂 `<track>` 只会静默失败或被转成丢失特效的 VTT；
+   * 真正的渲染由播放器组件里的 libass 实例负责。
+   */
+  registerClientRenderedSubtitleTrack(options: {
+    label: string
+    language?: string
+    codec?: string
+  }): number {
+    const trackIndex = this.getNextCustomSubtitleTrackIndex()
+
+    this.managedRemoteSubtitleTracks.push({
+      handle: null,
+      index: trackIndex,
+      isCustom: true,
+      displayTitle: options.label,
+      language: options.language,
+      codec: options.codec || 'ass',
+    })
+
+    this.currentSubtitleStreamIndex = trackIndex
+    // 把原生字幕轨全部隐藏，避免与 libass 渲染的字幕叠加显示
+    this.applySubtitleTrackSelection(trackIndex)
+
+    return trackIndex
+  }
+
   async loadCustomSubtitleTrack(options: LoadCustomSubtitleOptions): Promise<number> {
     if (!this.player) {
       throw new Error('播放器尚未初始化，无法应用外挂字幕')
@@ -1784,7 +2105,10 @@ export class VideoService {
           stream.type === 'Subtitle' &&
           stream.isExternal !== false &&
           stream.isTextSubtitleStream !== false &&
-          !!stream.deliveryUrl
+          !!stream.deliveryUrl &&
+          // ASS/SSA 交给客户端 libass 渲染：浏览器无法解析 ASS，
+          // 挂成 <track> 只会静默失败（或被服务端转成丢失特效的 VTT）
+          !(this.libassSubtitleRendering && shouldUseLibassRenderer(stream.codec))
       ) || []
 
     this.clearManagedRemoteSubtitleTracks()
@@ -1852,7 +2176,9 @@ export class VideoService {
 
     this.managedRemoteSubtitleTracks.forEach((track) => {
       try {
-        ;(this.player as any).removeRemoteTextTrack(track.handle)
+        if (track.handle) {
+          ;(this.player as any).removeRemoteTextTrack(track.handle)
+        }
       } catch (error) {
         this.logWarn('字幕', '移除外挂字幕轨失败', error)
       }
@@ -1865,7 +2191,11 @@ export class VideoService {
     this.managedRemoteSubtitleTracks = []
   }
 
-  private buildSubtitleDeliveryUrl(deliveryUrl: string, codec?: string): string {
+  private buildSubtitleDeliveryUrl(
+    deliveryUrl: string,
+    codec?: string,
+    options: { keepOriginalFormat?: boolean } = {}
+  ): string {
     const baseUrl = this.getBaseUrl()
     const url = new URL(deliveryUrl, `${baseUrl}/`)
     const tokenParams = getCompatibleTokenQueryParams(this.getApiKey())
@@ -1878,6 +2208,12 @@ export class VideoService {
       url.searchParams.set('ApiKey', tokenParams.ApiKey)
     }
 
+    // keepOriginalFormat=true 时保留 .ass/.ssa 原格式，
+    // 交给客户端 libass（JASSUB）渲染，避免服务端转 VTT + 前端删标签的双重损失。
+    if (options.keepOriginalFormat) {
+      return url.toString()
+    }
+
     const normalizedCodec = codec?.trim().toLowerCase()
     if (
       normalizedCodec &&
@@ -1888,6 +2224,44 @@ export class VideoService {
     }
 
     return url.toString()
+  }
+
+  /**
+   * 取某个字幕流的信息（供客户端 libass 渲染使用）。
+   * 返回 null 表示没有这个字幕流或缺少可用的交付地址。
+   */
+  getSubtitleStreamInfo(index: number): {
+    index: number
+    codec: string
+    language?: string
+    displayTitle: string
+    /** 原始格式（.ass/.ssa）的交付地址 */
+    rawDeliveryUrl?: string
+    /** 转成 VTT 的交付地址（原有行为） */
+    vttDeliveryUrl?: string
+  } | null {
+    const stream = this.currentMediaSource?.mediaStreams?.find(
+      (item) => item.type === 'Subtitle' && item.index === index
+    )
+
+    if (!stream) {
+      return null
+    }
+
+    const deliveryUrl = stream.deliveryUrl
+    return {
+      index: stream.index,
+      codec: (stream.codec || '').toLowerCase(),
+      language: stream.language,
+      displayTitle:
+        stream.displayTitle || this.buildSubtitleTrackTitle(stream.index, stream.language),
+      rawDeliveryUrl: deliveryUrl
+        ? this.buildSubtitleDeliveryUrl(deliveryUrl, stream.codec, { keepOriginalFormat: true })
+        : undefined,
+      vttDeliveryUrl: deliveryUrl
+        ? this.buildSubtitleDeliveryUrl(deliveryUrl, stream.codec)
+        : undefined,
+    }
   }
 
   private normalizeSubtitleDelay(seconds: number): number {
@@ -1983,6 +2357,11 @@ export class VideoService {
    * @returns 播放位置
    */
   getCurrentPositionTicks(): number {
+    if (this.libmediaHandle) {
+      const seconds = this.libmediaHandle.videoElement.currentTime
+      return Number.isFinite(seconds) ? Math.floor(seconds * 10000000) : 0
+    }
+
     if (!this.player) {
       return 0
     }
@@ -1996,6 +2375,11 @@ export class VideoService {
    * @returns 总时长
    */
   getDurationTicks(): number {
+    if (this.libmediaHandle) {
+      const duration = this.libmediaHandle.videoElement.duration
+      return Number.isFinite(duration) ? Math.floor(duration * 10000000) : 0
+    }
+
     if (!this.player) {
       return 0
     }
@@ -2082,6 +2466,10 @@ export class VideoService {
   dispose(): void {
     this.clearManagedRemoteSubtitleTracks()
     this.clearSubtitleDelayRetryTimer()
+    if (this.libmediaHandle) {
+      void this.libmediaHandle.destroy()
+      this.libmediaHandle = null
+    }
     if (this.player) {
       this.player.dispose()
       this.player = null
