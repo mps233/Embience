@@ -29,13 +29,17 @@ interface DanmakuState {
 
 /**
  * 默认弹幕设置
+ *
+ * 这组数值即产品默认值（透明度 30% / 速度 5 / 22px / 顶部 30% 区域）。
+ * 注意：设置会经 zustand/persist 存到 localStorage 的 `danmaku-storage`，
+ * 老用户浏览器里已有存档时以存档为准，改这里只影响新用户与清除数据后的表现。
  */
 const defaultSettings: DanmakuSettings = {
   enabled: true,
-  opacity: 80,
+  opacity: 30,
   speed: 5, // 中等速度（1-10）
-  fontSize: 26, // 中等字体大小（像素）
-  displayArea: 100, // 全屏显示（0-100，表示从顶部开始的显示区域高度百分比）
+  fontSize: 22, // 中等字体大小（像素）
+  displayArea: 30, // 从顶部开始占用 30% 高度（0-100）
   maxCount: 50,
   filters: {
     keywords: [],
