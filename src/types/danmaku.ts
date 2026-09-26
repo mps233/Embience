@@ -79,6 +79,11 @@ export interface DanmakuEpisodeResult {
   episodeId: string
   /** 剧集标题 */
   episodeTitle: string
+  /**
+   * 服务端给出的集数（danmu_api 会返回，注意是字符串）。
+   * 它是比"从标题里正则抠集数"可靠得多的匹配依据，不要丢。
+   */
+  episodeNumber?: string | number
 }
 
 /**

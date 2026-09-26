@@ -21,6 +21,38 @@ export interface DanmakuMatchResult {
 }
 
 /**
+ * 从剧集标题里提取集数。
+ *
+ * 覆盖常见形式：「第1集 / 第 12 话 / 第3回」「EP01 / Episode 3」「01 - 标题 / [01] 标题」。
+ * 取第一个命中的模式，数字需为正且不超过 4 位（避免把年份之类当成集数）。
+ */
+export function extractEpisodeNumberFromTitle(title?: string): number | null {
+  if (!title) {
+    return null
+  }
+
+  const text = title.trim()
+  const patterns = [
+    /第\s*(\d{1,4})\s*[集话話回]/, // 第1集 / 第 12 话 / 第3回
+    /\bE(?:P(?:ISODE)?)?\s*[-_.]?\s*(\d{1,4})\b/i, // E12 / EP01 / Episode 3
+    /^\s*[[【(]?\s*(\d{1,4})\s*[\]】)]?\s*[-_.、:：\s]/ // 01 - 标题 / [01] 标题 / 01 标题
+  ]
+
+  for (const pattern of patterns) {
+    const match = text.match(pattern)
+    if (!match) {
+      continue
+    }
+    const value = Number.parseInt(match[1], 10)
+    if (Number.isFinite(value) && value > 0 && value < 10000) {
+      return value
+    }
+  }
+
+  return null
+}
+
+/**
  * 弹幕匹配器类
  */
 export class DanmakuMatcher {
@@ -94,11 +126,15 @@ export class DanmakuMatcher {
       console.log(`找到 ${bangumiDetail.episodes.length} 个剧集`)
 
       // 第三步：如果是剧集，根据集数匹配
-      if (searchKeywords.episode && mediaItem.indexNumber !== undefined) {
-        console.log('匹配集数:', mediaItem.indexNumber)
+      const episodeNumber = this.resolveEpisodeNumber(mediaItem)
+      // 注意：这里判断的是「是不是剧集 + 能不能解析出集数」，
+      // 不能拿 searchKeywords.episode 当条件 —— 它只在 IndexNumber 存在时才有值，
+      // 会导致没有 IndexNumber 的剧集被直接跳过匹配、静默回落到第一集。
+      if (mediaItem.type === 'Episode' && episodeNumber !== null) {
+        console.log('匹配集数:', episodeNumber)
         const matchedEpisode = this.selectBestEpisodeMatch(
           bangumiDetail.episodes,
-          mediaItem.indexNumber
+          episodeNumber
         )
 
         if (matchedEpisode) {
@@ -110,10 +146,13 @@ export class DanmakuMatcher {
           }
         }
 
-        console.log('未找到匹配的集数，使用第一集')
+        console.warn(
+          `未找到第 ${episodeNumber} 集的匹配，回落到第一集` +
+            '（若经常出现，请检查片源的集数信息或改用「手动选择弹幕」）'
+        )
       }
 
-      // 如果是电影或者没有找到具体集数，使用第一集
+      // 电影、或确实无法确定集数时，才使用第一集
       const firstEpisode = bangumiDetail.episodes[0]
       return {
         episodeId: firstEpisode.episodeId,
@@ -124,6 +163,19 @@ export class DanmakuMatcher {
       console.error('匹配弹幕失败:', error)
       return null
     }
+  }
+
+  /**
+   * 解析当前媒体项对应的集数。
+   *
+   * 优先用 Emby 的 IndexNumber；缺失时退回从剧集名称里提取
+   * （有些库的 Episode 没有 IndexNumber，但名字里带「第01集」）。
+   */
+  private resolveEpisodeNumber(mediaItem: MediaItem): number | null {
+    if (typeof mediaItem.indexNumber === 'number' && Number.isFinite(mediaItem.indexNumber)) {
+      return mediaItem.indexNumber
+    }
+    return extractEpisodeNumberFromTitle(mediaItem.name)
   }
 
   /**
@@ -241,18 +293,41 @@ export class DanmakuMatcher {
     episodes: DanmakuEpisodeResult[],
     episodeNumber: number
   ): DanmakuEpisodeResult | null {
-    // 查找集数匹配的剧集
-    const matched = episodes.find((ep) => {
-      // 尝试从 episodeTitle 中提取集数
-      const match = ep.episodeTitle.match(/第?(\d+)[集话話]/)
-      if (match) {
-        const epNum = parseInt(match[1], 10)
-        return epNum === episodeNumber
-      }
-      return false
-    })
+    // 策略 1：从剧集标题里提取集数（各家服务端的标题格式差异很大）
+    const byTitle = episodes.find(
+      (ep) => extractEpisodeNumberFromTitle(ep.episodeTitle) === episodeNumber
+    )
+    if (byTitle) {
+      console.log(`按标题匹配到第 ${episodeNumber} 集:`, byTitle.episodeTitle)
+      return byTitle
+    }
 
-    return matched || null
+    // 策略 2：直接比对服务端给出的 episodeNumber（danmu_api 会返回，值是字符串）。
+    // 这是最可靠的一条：不依赖标题格式。
+    const byField = episodes.find(
+      (ep) => Number.parseInt(String(ep.episodeNumber ?? ''), 10) === episodeNumber
+    )
+    if (byField) {
+      console.log(`按 episodeNumber 字段匹配到第 ${episodeNumber} 集:`, byField.episodeTitle)
+      return byField
+    }
+
+    // 策略 3：按数组下标兜底。
+    // 仅在编号是连续 1..n 时才用（danmu_api 的 episodeNumber 就是下标+1），
+    // 否则遇到只收录第 5、10 集的源会整体错位。
+    const numbers = episodes.map((ep) => Number.parseInt(String(ep.episodeNumber ?? ''), 10))
+    const hasAnyNumber = numbers.some((value) => Number.isFinite(value))
+    // 服务端一个编号都没给时，列表本身就是自然顺序（老版 dandanplay 就是这种）；
+    // 只要给了编号，就必须是连续 1..n 才敢按下标匹配，避免有跳集的源整体错位
+    const isSequential = hasAnyNumber
+      ? numbers.every((value, index) => value === index + 1)
+      : true
+    if (isSequential && episodeNumber > 0 && episodes.length >= episodeNumber) {
+      console.log(`按数组下标兜底匹配到第 ${episodeNumber} 集`)
+      return episodes[episodeNumber - 1]
+    }
+
+    return null
   }
 
   /**

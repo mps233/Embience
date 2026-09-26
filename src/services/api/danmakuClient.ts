@@ -85,6 +85,9 @@ export class DanmakuApiClient {
         episodes: bangumi.episodes?.map((ep: any) => ({
           episodeId: ep.episodeId.toString(),
           episodeTitle: ep.episodeTitle,
+          // danmu_api 会返回 episodeNumber（字符串），原先这里丢掉了，
+          // 导致只能靠标题正则匹配集数
+          episodeNumber: ep.episodeNumber,
         })) || [],
       }
       

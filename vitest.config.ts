@@ -21,6 +21,7 @@ const MAINTAINED_TESTS = [
   'src/services/api/__tests__/mediaServer.test.ts',
   'src/utils/__tests__/danmakuBaseUrl.test.ts',
   'src/stores/__tests__/danmakuDefaults.test.ts',
+  'src/services/danmaku/__tests__/danmakuMatcher.test.ts',
 ]
 
 const includeLegacy = process.env.EMBIENCE_LEGACY_TESTS === '1'
