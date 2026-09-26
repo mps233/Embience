@@ -8,7 +8,7 @@
  */
 
 import { useEffect } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuthStore } from '@/stores/authStore'
 import { createEmbyClient } from '@/services/api/embyClient'
 import { buildAuthenticatedApiUrl } from '@/services/api/mediaServer'
@@ -72,8 +72,13 @@ export default function Player() {
     !!mediaItem?.seriesId && !!user?.id && mediaItem?.type === 'Episode'
   )
   
-  // 计算起始播放位置 - 默认总是恢复上次播放位置
-  const startPositionTicks = mediaItem?.userData?.playbackPositionTicks || 0
+  // 起播位置：默认续播（Emby 的既有行为），显式 ?resume=false 时从头播放。
+  // 详情页的「从头播放」按钮依赖这个参数 —— 之前它从未被读取，
+  // 导致点「从头播放」仍然会接着上次的进度播。
+  const [searchParams] = useSearchParams()
+  const savedPositionTicks = mediaItem?.userData?.playbackPositionTicks || 0
+  const shouldResume = searchParams.get('resume') !== 'false'
+  const startPositionTicks = shouldResume ? savedPositionTicks : 0
   
   // 如果视频已被标记为"已播放"，取消标记以便正常保存播放进度
   useEffect(() => {
@@ -258,8 +263,14 @@ export default function Player() {
               )}
             </div>
             
-            {/* 内容区域 - 可滚动 */}
-            <div className="custom-scrollbar flex-1 overflow-y-auto overflow-x-hidden min-h-0 pr-2">
+            {/* 内容区域 - 可滚动
+                内边距必须 ≥ 选中态向外绘制的尺寸，否则滚动容器会在内边距盒处把光圈/外发光裁掉。
+                当前选中态阴影：`0 0 0 1.5px`（光圈，四周 1.5px）
+                + `0 4px 16px`（外发光，左右 16px、上 12px、下 20px）
+                → 因此取 pl-4 pr-4(16px) / pt-3(12px) / pb-5(20px)。
+                再用 -ml-4 -mt-3 抵消布局位移，保证网格与上方标题仍然左对齐。
+                ⚠️ 若以后加大阴影/光圈，这里的数值要同步放大。 */}
+            <div className="custom-scrollbar flex-1 overflow-y-auto overflow-x-hidden min-h-0 pl-4 pt-3 pb-5 pr-4 -ml-4 -mt-3">
               {/* 剧集网格 */}
               {mediaItem.type === 'Episode' && episodesResponse?.items && episodesResponse.items.length > 0 ? (
                 <div className="grid grid-cols-6 gap-2">

@@ -17,6 +17,10 @@ import { createEmbyClient } from '@/services/api/embyClient'
 import { buildApiUrl, type MediaServerType } from '@/services/api/mediaServer'
 import { createMediaService } from '@/services/media/mediaService'
 import { useMediaDetail, useMediaItems, useSimilarItems } from '@/hooks/useMedia'
+import {
+  formatProgressPercent,
+  resolvePlayAction,
+} from '@/services/player/playbackState'
 import Layout from '@/components/layout/Layout'
 import { ArrowLeft, Star, Heart, ExternalLink, Youtube } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -39,13 +43,23 @@ function formatRuntime(ticks?: number): string {
   return `${minutes} 分钟`
 }
 
-/**
- * 计算播放进度百分比
- */
-function calculateProgress(positionTicks?: number, totalTicks?: number): number {
-  if (!positionTicks || !totalTicks || totalTicks === 0) return 0
-  return Math.round((positionTicks / totalTicks) * 100)
+/** 播放三角图标（与播放器中央按钮保持同一形状） */
+function PlayGlyph({ className }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      style={{ filter: 'drop-shadow(0 2px 4px rgba(0, 0, 0, 0.3))' }}
+    >
+      <path
+        d="M8 5C8 3.9 9.12 3.16 10.05 3.72L19.05 9.72C19.89 10.23 19.89 11.51 19.05 12.02L10.05 18.02C9.12 18.58 8 17.84 8 16.74V5Z"
+        fill="currentColor"
+      />
+    </svg>
+  )
 }
+
 
 /**
  * 格式化季名称为统一格式
@@ -308,6 +322,14 @@ export default function MediaDetail() {
   
   // 获取导演
   const directors = item?.people?.filter(p => p.type === 'Director') || []
+
+  // 主按钮形态：没看过「播放」/ 有进度「续看 N%」/ 看完「重新播放」
+  // 规则见 services/player/playbackState.ts（含边界处理与单测）
+  const playAction = resolvePlayAction({
+    positionTicks: item?.userData?.playbackPositionTicks,
+    runTimeTicks: item?.runTimeTicks,
+    played: item?.userData?.played,
+  })
   
   // 判断是否需要获取季或剧集
   const isSeries = item?.type === 'Series'
@@ -564,79 +586,66 @@ export default function MediaDetail() {
               {/* 播放按钮 - 精致风格 */}
               {(item.type === 'Movie' || item.type === 'Episode' || item.type === 'Audio') && (
                 <div className="flex flex-wrap gap-3 pt-2">
-                  {item.userData?.playbackPositionTicks && item.userData.playbackPositionTicks > 0 ? (
-                    <>
-                      {/* 继续播放按钮 */}
-                      <button
-                        onClick={() => navigate(`/player/${item.id}?resume=true`)}
-                        className="group relative flex items-center gap-3 rounded-xl px-8 py-3.5 text-base font-semibold text-white transition-all duration-200 hover:scale-[1.02] active:scale-[0.98] ring-1 ring-white/[0.15] overflow-hidden"
-                        style={{ 
-                          backgroundColor: 'var(--theme-color)',
-                          boxShadow: '0 8px 24px color-mix(in srgb, var(--theme-color) 30%, transparent), 0 0 0 1px rgba(255, 255, 255, 0.1) inset'
-                        }}
-                      >
-                        {/* 玻璃光泽效果 */}
-                        <div className="absolute inset-0 bg-gradient-to-br from-white/[0.15] to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200" />
-                        
-                        {/* 播放图标 */}
-                        <svg 
-                          className="w-5 h-5 relative z-10" 
-                          viewBox="0 0 24 24" 
-                          fill="none"
-                          style={{
-                            filter: 'drop-shadow(0 2px 4px rgba(0, 0, 0, 0.3))',
-                          }}
-                        >
-                          <path 
-                            d="M8 5C8 3.9 9.12 3.16 10.05 3.72L19.05 9.72C19.89 10.23 19.89 11.51 19.05 12.02L10.05 18.02C9.12 18.58 8 17.84 8 16.74V5Z" 
-                            fill="currentColor"
-                          />
-                        </svg>
-                        <span className="relative z-10">继续播放 ({calculateProgress(item.userData.playbackPositionTicks, item.runTimeTicks)}%)</span>
-                      </button>
-                      
-                      {/* 从头播放按钮 */}
-                      <button
-                        onClick={() => navigate(`/player/${item.id}?resume=false`)}
-                        className="group relative flex items-center gap-3 rounded-xl px-8 py-3.5 text-base font-semibold text-white/90 transition-all duration-200 hover:text-white active:scale-[0.98] ring-1 ring-white/[0.12] overflow-hidden"
+                  {/* 主按钮：没看过=播放 / 有进度=续看 N% / 已看完=重新播放 */}
+                  <button
+                    onClick={() => navigate(`/player/${item.id}?resume=${playAction.resume}`)}
+                    className="group relative flex items-center gap-3 rounded-xl px-8 py-3.5 text-base font-semibold text-white transition-all duration-200 hover:scale-[1.02] active:scale-[0.98] ring-1 ring-white/[0.15] overflow-hidden"
+                    style={{
+                      // 续看态换成深色底，让主题色水位成为唯一的"已观看"指示；
+                      // 其余状态保持原来的主题色主按钮观感。
+                      backgroundColor:
+                        playAction.kind === 'resume'
+                          ? 'rgba(255, 255, 255, 0.07)'
+                          : 'var(--theme-color)',
+                      boxShadow:
+                        playAction.kind === 'resume'
+                          ? '0 0 0 1px color-mix(in srgb, var(--theme-color) 45%, transparent), 0 8px 24px rgba(0, 0, 0, 0.35), inset 0 0 0 1px rgba(255, 255, 255, 0.08)'
+                          : '0 8px 24px color-mix(in srgb, var(--theme-color) 30%, transparent), 0 0 0 1px rgba(255, 255, 255, 0.1) inset'
+                    }}
+                  >
+                    {/* 水位：整个按钮就是水位容器。
+                        主题色从左往右按进度涨起、占满按钮整个高度，
+                        深色底就是"还没看到"的部分 —— 一眼看出看到哪儿了。
+                        放在最前面，光泽层与文字自然叠在水位之上。
+                        最小 2% 是为了让「<1%」也有可见的一小段，避免看起来没渲染。 */}
+                    {playAction.kind === 'resume' && (
+                      <span
+                        className="pointer-events-none absolute inset-y-0 left-0 transition-[width] duration-500 ease-out"
                         style={{
-                          background: 'rgba(255, 255, 255, 0.06)',
-                          boxShadow: '0 4px 16px rgba(0, 0, 0, 0.2), 0 0 0 1px rgba(255, 255, 255, 0.05) inset'
+                          width: `${Math.max(playAction.percent ?? 0, 2)}%`,
+                          backgroundColor: 'var(--theme-color)'
                         }}
-                      >
-                        {/* 悬停光泽效果 */}
-                        <div className="absolute inset-0 bg-gradient-to-br from-white/[0.08] to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200" />
-                        <span className="relative z-10">从头播放</span>
-                      </button>
-                    </>
-                  ) : (
-                    /* 普通播放按钮 */
+                        aria-hidden="true"
+                      />
+                    )}
+
+                    {/* 玻璃光泽效果 */}
+                    <div className="absolute inset-0 bg-gradient-to-br from-white/[0.15] to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200" />
+
+                    <PlayGlyph className="w-5 h-5 relative z-10" />
+
+                    <span className="relative z-10 flex items-baseline gap-1.5">
+                      <span>{playAction.label}</span>
+                      {playAction.percent !== null && (
+                        <span className="text-lg leading-none font-bold tabular-nums text-amber-50">
+                          {formatProgressPercent(playAction.percent)}
+                        </span>
+                      )}
+                    </span>
+                  </button>
+
+                  {/* 有进度时才给「从头播放」，看完后主按钮本身已是重新播放，不再重复 */}
+                  {playAction.showRestartAction && (
                     <button
                       onClick={() => navigate(`/player/${item.id}?resume=false`)}
-                      className="group relative flex items-center gap-3 rounded-xl px-8 py-3.5 text-base font-semibold text-white transition-all duration-200 hover:scale-[1.02] active:scale-[0.98] ring-1 ring-white/[0.15] overflow-hidden"
-                      style={{ 
-                        backgroundColor: 'var(--theme-color)',
-                        boxShadow: '0 8px 24px color-mix(in srgb, var(--theme-color) 30%, transparent), 0 0 0 1px rgba(255, 255, 255, 0.1) inset'
+                      className="group relative flex items-center gap-3 rounded-xl px-8 py-3.5 text-base font-semibold text-white/90 transition-all duration-200 hover:text-white active:scale-[0.98] ring-1 ring-white/[0.12] overflow-hidden"
+                      style={{
+                        background: 'rgba(255, 255, 255, 0.06)',
+                        boxShadow: '0 4px 16px rgba(0, 0, 0, 0.2), 0 0 0 1px rgba(255, 255, 255, 0.05) inset'
                       }}
                     >
-                      {/* 玻璃光泽效果 */}
-                      <div className="absolute inset-0 bg-gradient-to-br from-white/[0.15] to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200" />
-                      
-                      {/* 播放图标 - 使用与播放器中央按钮相同的 SVG */}
-                      <svg 
-                        className="w-5 h-5 relative z-10" 
-                        viewBox="0 0 24 24" 
-                        fill="none"
-                        style={{
-                          filter: 'drop-shadow(0 2px 4px rgba(0, 0, 0, 0.3))',
-                        }}
-                      >
-                        <path 
-                          d="M8 5C8 3.9 9.12 3.16 10.05 3.72L19.05 9.72C19.89 10.23 19.89 11.51 19.05 12.02L10.05 18.02C9.12 18.58 8 17.84 8 16.74V5Z" 
-                          fill="currentColor"
-                        />
-                      </svg>
-                      <span className="relative z-10">播放</span>
+                      <div className="absolute inset-0 bg-gradient-to-br from-white/[0.08] to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200" />
+                      <span className="relative z-10">从头播放</span>
                     </button>
                   )}
                   
