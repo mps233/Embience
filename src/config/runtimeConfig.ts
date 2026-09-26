@@ -1,6 +1,8 @@
 interface RuntimeConfigShape {
   VITE_EMBY_SERVER_URL?: string
   VITE_DANMAKU_API_URL?: string
+  /** 自建 danmu_api 的访问 token（对应它的 TOKEN 环境变量） */
+  VITE_DANMAKU_TOKEN?: string
   VITE_APP_VERSION?: string
   VITE_APP_NAME?: string
   VITE_CLIENT_NAME?: string
@@ -8,6 +10,16 @@ interface RuntimeConfigShape {
   VITE_ASSRT_PROXY_URL?: string
   VITE_OPENSUBTITLES_ENABLED?: string
   VITE_OPENSUBTITLES_PROXY_URL?: string
+  /** 是否启用客户端 libass（JASSUB）渲染 ASS/SSA 字幕，默认开启 */
+  VITE_LIBASS_ENABLED?: string
+  /** 额外提供给 libass 的字体 URL（逗号分隔）；wasm 内没有系统字体，中文需至少一个 CJK 字体 */
+  VITE_LIBASS_FONT_URLS?: string
+  /** libass（JASSUB）静态资源目录，默认 /jassub */
+  VITE_LIBASS_ASSET_BASE?: string
+  /** 是否启用客户端 wasm 软解（libmedia），默认关闭 */
+  VITE_LIBMEDIA_ENABLED?: string
+  /** libmedia 运行时资源基址（自托管时指向自己的 /player-runtime） */
+  VITE_LIBMEDIA_ASSET_BASE?: string
 }
 
 declare global {
@@ -99,9 +111,20 @@ function normalizeAssrtProxyUrl(value?: string): string {
   }
 }
 
+function parseUrlList(value?: string): string[] {
+  if (!value) {
+    return []
+  }
+  return value
+    .split(',')
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0)
+}
+
 export const runtimeConfig = {
   embyServerUrl: getRuntimeValue('VITE_EMBY_SERVER_URL') || '',
   danmakuApiUrl: getRuntimeValue('VITE_DANMAKU_API_URL') || 'https://api.dandanplay.net',
+  danmakuToken: getRuntimeValue('VITE_DANMAKU_TOKEN') || '',
   appVersion: getRuntimeValue('VITE_APP_VERSION') || '1.0.0',
   appName: getRuntimeValue('VITE_APP_NAME') || 'Embience',
   clientName: getRuntimeValue('VITE_CLIENT_NAME') || 'Embience Web',
@@ -111,4 +134,11 @@ export const runtimeConfig = {
   openSubtitlesProxyUrl: normalizeOpenSubtitlesProxyUrl(
     getRuntimeValue('VITE_OPENSUBTITLES_PROXY_URL')
   ),
+  // 默认开启：只有显式设置成 'false' 才关闭（回退到原来的 VTT 方案）
+  libassEnabled: getRuntimeValue('VITE_LIBASS_ENABLED') !== 'false',
+  libassFontUrls: parseUrlList(getRuntimeValue('VITE_LIBASS_FONT_URLS')),
+  libassAssetBase: (getRuntimeValue('VITE_LIBASS_ASSET_BASE') || '/jassub').replace(/\/+$/, ''),
+  // 默认关闭：wasm 软解属于「服务端转不动时」的兜底能力，需要用户显式开启
+  libmediaEnabled: getRuntimeValue('VITE_LIBMEDIA_ENABLED') === 'true',
+  libmediaAssetBase: (getRuntimeValue('VITE_LIBMEDIA_ASSET_BASE') || '').replace(/\/+$/, ''),
 }

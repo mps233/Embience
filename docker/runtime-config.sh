@@ -29,13 +29,19 @@ cat > "$CONFIG_PATH" <<EOF
 window.__APP_CONFIG__ = {
   VITE_EMBY_SERVER_URL: "$(escape_js "${VITE_EMBY_SERVER_URL:-}")",
   VITE_DANMAKU_API_URL: "$(escape_js "${VITE_DANMAKU_API_URL:-}")",
+  VITE_DANMAKU_TOKEN: "$(escape_js "${VITE_DANMAKU_TOKEN:-}")",
   VITE_APP_VERSION: "$(escape_js "${VITE_APP_VERSION:-}")",
   VITE_APP_NAME: "$(escape_js "${VITE_APP_NAME:-}")",
   VITE_CLIENT_NAME: "$(escape_js "${VITE_CLIENT_NAME:-}")",
   VITE_ASSRT_ENABLED: "$(escape_js "${VITE_ASSRT_ENABLED:-$ASSRT_ENABLED}")",
   VITE_ASSRT_PROXY_URL: "$(escape_js "${VITE_ASSRT_PROXY_URL:-/api/assrt}")",
   VITE_OPENSUBTITLES_ENABLED: "$(escape_js "${VITE_OPENSUBTITLES_ENABLED:-$OPENSUBTITLES_ENABLED}")",
-  VITE_OPENSUBTITLES_PROXY_URL: "$(escape_js "${VITE_OPENSUBTITLES_PROXY_URL:-/api/opensubtitles}")"
+  VITE_OPENSUBTITLES_PROXY_URL: "$(escape_js "${VITE_OPENSUBTITLES_PROXY_URL:-/api/opensubtitles}")",
+  VITE_LIBASS_ENABLED: "$(escape_js "${VITE_LIBASS_ENABLED:-true}")",
+  VITE_LIBASS_FONT_URLS: "$(escape_js "${VITE_LIBASS_FONT_URLS:-}")",
+  VITE_LIBASS_ASSET_BASE: "$(escape_js "${VITE_LIBASS_ASSET_BASE:-/jassub}")",
+  VITE_LIBMEDIA_ENABLED: "$(escape_js "${VITE_LIBMEDIA_ENABLED:-false}")",
+  VITE_LIBMEDIA_ASSET_BASE: "$(escape_js "${VITE_LIBMEDIA_ASSET_BASE:-}")"
 };
 EOF
 
