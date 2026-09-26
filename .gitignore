@@ -31,3 +31,7 @@ AGENTS.md
 
 # Local reverse-engineering / study artifacts
 study/
+
+# 播放器运行时静态资源（由 tools/sync-player-runtime.mjs 生成，不入库）
+/public/jassub/
+/public/player-runtime/
