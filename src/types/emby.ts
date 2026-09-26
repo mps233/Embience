@@ -239,6 +239,11 @@ export interface MediaStream {
   aspectRatio?: string
   averageFrameRate?: number
   bitRate?: number
+  /** 位深：10bit 与 8bit HEVC 是两套解码能力位，探测时必须区分 */
+  bitDepth?: number
+  /** 传输特性（HDR 判定，如 pq / hlg） */
+  colorTransfer?: string
+  colorPrimaries?: string
   // 音频流属性
   channels?: number
   channelLayout?: string
