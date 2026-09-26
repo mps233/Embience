@@ -188,6 +188,16 @@ export interface PlaybackOptions {
   maxWidth?: number
   /** 最大高度 */
   maxHeight?: number
+  /**
+   * 强制由媒体服务器代理转发字节（Emby 的 EnableRedirection=false）。
+   *
+   * 客户端 wasm 软解（libmedia）取流走 fetch + byte-range，**对 CORS 是硬要求**：
+   * STRM + 网盘直链在 302 重定向后通常没有 Access-Control-Allow-Origin，
+   * 原生 <video> 能播但 libmedia 播不了。让 Emby 自己转发时，Emby 会带上
+   * `Access-Control-Allow-Origin: *`（已在 Jellyfin 官方 demo 上实测），
+   * 于是软解路径可用 —— 代价是流量走服务器（不占 CPU）。
+   */
+  proxyThroughServer?: boolean
 }
 
 // ==================== 播放队列 ====================
