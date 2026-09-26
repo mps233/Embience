@@ -10,6 +10,7 @@ import { useQuery } from '@tanstack/react-query'
 import { createDanmakuClient } from '@/services/api/danmakuClient'
 import type { DanmakuAnimeResult, DanmakuEpisodeResult } from '@/types/danmaku'
 import { buildDanmakuBaseUrl } from '@/utils/constants'
+import { formatEpisodeLabel } from '@/utils/format'
 
 interface DanmakuSelectorProps {
   /** 是否打开 */
@@ -22,6 +23,20 @@ interface DanmakuSelectorProps {
   defaultKeyword?: string
   /** 触发按钮的引用（用于定位） */
   triggerRef?: React.RefObject<HTMLElement>
+  /** 当前播放的媒体信息（用于显示正在看第几季第几集） */
+  currentItem?: {
+    type?: string
+    name?: string
+    seriesName?: string
+    parentIndexNumber?: number
+    indexNumber?: number
+  }
+  /** 当前生效的弹幕来源（自动匹配或手动选择） */
+  matchedSource?: { animeTitle: string; episodeTitle: string } | null
+  /** 是否正在自动匹配 */
+  isMatching?: boolean
+  /** 当前来源是否为手动选择 */
+  isManualSelection?: boolean
 }
 
 /**
@@ -33,6 +48,10 @@ export default function DanmakuSelector({
   onSelect,
   defaultKeyword = '',
   triggerRef,
+  currentItem,
+  matchedSource,
+  isMatching = false,
+  isManualSelection = false,
 }: DanmakuSelectorProps) {
   const [keyword, setKeyword] = useState(defaultKeyword)
   const [searchKeyword, setSearchKeyword] = useState(defaultKeyword)
@@ -44,6 +63,16 @@ export default function DanmakuSelector({
   const danmakuClient = createDanmakuClient({
     baseUrl: buildDanmakuBaseUrl(),
   })
+
+  // 「当前播放」定位：让用户一眼确认面板里的搜索结果对应第几季第几集
+  const currentItemLabel = currentItem ? formatEpisodeLabel(currentItem) : ''
+  const hasMatchedSource = !!matchedSource
+  const sourceLabel = isMatching
+    ? '正在匹配…'
+    : matchedSource
+      ? `${matchedSource.animeTitle} - ${matchedSource.episodeTitle}`
+      : '未匹配到弹幕，可在下方手动搜索'
+  const sourceHint = isMatching ? '自动' : hasMatchedSource ? (isManualSelection ? '手动选择' : '自动匹配') : ''
 
   // 计算弹出位置
   useEffect(() => {
@@ -178,6 +207,44 @@ export default function DanmakuSelector({
               <X className="w-4 h-4" />
             </button>
           </div>
+
+          {/* 当前播放 / 弹幕来源：确认"正在看第几集、用的是哪一集的弹幕" */}
+          {currentItemLabel && (
+            <div
+              className="px-4 py-2.5 border-b space-y-1.5"
+              style={{ borderColor: 'rgba(255, 255, 255, 0.06)' }}
+            >
+              <div className="flex items-start gap-2">
+                <span className="flex-shrink-0 text-xs text-white/45">当前播放</span>
+                <span
+                  className="min-w-0 flex-1 truncate text-xs text-white/85"
+                  title={currentItemLabel}
+                >
+                  {currentItemLabel}
+                </span>
+              </div>
+              <div className="flex items-start gap-2">
+                <span className="flex-shrink-0 text-xs text-white/45">弹幕来源</span>
+                <span
+                  className={`min-w-0 flex-1 truncate text-xs ${
+                    isMatching
+                      ? 'text-white/55'
+                      : hasMatchedSource
+                        ? 'text-white/85'
+                        : 'text-amber-300/90'
+                  }`}
+                  title={sourceLabel}
+                >
+                  {sourceLabel}
+                </span>
+                {sourceHint && (
+                  <span className="flex-shrink-0 rounded-full border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-[10px] leading-none text-white/45">
+                    {sourceHint}
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* 搜索框 */}
           <div 

@@ -110,3 +110,41 @@ export function formatYearRange(startYear?: number, endYear?: number): string {
   if (!endYear || endYear === startYear) return startYear.toString()
   return `${startYear} - ${endYear}`
 }
+
+/**
+ * 生成「当前播放位置」文案，用于展示正在看第几季第几集。
+ *
+ * - 剧集：`剧名 · 第1季 第3集`（季/集缺失时自动省略对应部分）
+ * - 电影等其他类型：直接用名称
+ *
+ * 与播放页标题的文案保持一致，避免两处显示不同。
+ */
+export function formatEpisodeLabel(item: {
+  type?: string
+  name?: string
+  seriesName?: string
+  parentIndexNumber?: number
+  indexNumber?: number
+}): string {
+  const name = item.name?.trim() || ''
+
+  if (item.type !== 'Episode') {
+    return name
+  }
+
+  const position: string[] = []
+  if (typeof item.parentIndexNumber === 'number') {
+    position.push(`第${item.parentIndexNumber}季`)
+  }
+  if (typeof item.indexNumber === 'number') {
+    position.push(`第${item.indexNumber}集`)
+  }
+
+  const series = item.seriesName?.trim() || ''
+
+  if (position.length === 0) {
+    return series && name ? `${series} · ${name}` : series || name
+  }
+
+  return series ? `${series} · ${position.join(' ')}` : position.join(' ')
+}

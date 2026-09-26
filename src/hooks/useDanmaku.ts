@@ -31,6 +31,12 @@ export function useDanmaku({ mediaItem, enabled = true }: UseDanmakuOptions) {
   const [episodeId, setEpisodeId] = useState<string | null>(null)
   const [isMatching, setIsMatching] = useState(false)
   const [manualEpisodeId, setManualEpisodeId] = useState<string | null>(null)
+  // 自动匹配到的弹幕来源（动画名 + 剧集名），用于在弹幕面板里告诉用户
+  // "现在用的是哪一集的弹幕"
+  const [autoMatchSource, setAutoMatchSource] = useState<{
+    animeTitle: string
+    episodeTitle: string
+  } | null>(null)
 
   // 创建弹幕 API 客户端
   const danmakuClient = createDanmakuClient({
@@ -62,15 +68,21 @@ export function useDanmaku({ mediaItem, enabled = true }: UseDanmakuOptions) {
           console.log('匹配成功:', result)
           setEpisodeId(result.episodeId)
           setCurrentEpisodeId(result.episodeId)
+          setAutoMatchSource({
+            animeTitle: result.animeTitle,
+            episodeTitle: result.episodeTitle,
+          })
         } else {
           console.log('未找到匹配的弹幕')
           setEpisodeId(null)
           setCurrentEpisodeId(null)
+          setAutoMatchSource(null)
         }
       } catch (error) {
         console.error('匹配弹幕失败:', error)
         setEpisodeId(null)
         setCurrentEpisodeId(null)
+        setAutoMatchSource(null)
       } finally {
         setIsMatching(false)
       }
@@ -168,6 +180,7 @@ export function useDanmaku({ mediaItem, enabled = true }: UseDanmakuOptions) {
   return {
     // 状态
     episodeId,
+    autoMatchSource,
     danmakuList: danmakuList || [],
     isMatching,
     isLoadingDanmaku,

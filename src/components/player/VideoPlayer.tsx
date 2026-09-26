@@ -326,16 +326,21 @@ export function VideoPlayer({
     isLoadingDanmaku,
     hasDanmaku,
     selectDanmaku,
+    autoMatchSource,
+    isManualSelection,
   } = useDanmaku({
     mediaItem,
     enabled: danmakuSettings.enabled,
   })
 
-  // 存储弹幕来源信息
+  // 手动选择弹幕时记录来源（自动匹配的来源由 useDanmaku 提供）
   const [danmakuSource, setDanmakuSource] = useState<{
     animeTitle: string
     episodeTitle: string
   } | null>(null)
+
+  /** 当前生效的弹幕来源：手动选择优先，否则用自动匹配的结果 */
+  const effectiveDanmakuSource = danmakuSource ?? autoMatchSource ?? null
   
   // 错误状态
   const [error, setError] = useState<string | null>(null)
@@ -1826,10 +1831,10 @@ export function VideoPlayer({
     if (!hasDanmaku) {
       return '点击搜索弹幕'
     }
-    if (danmakuSource) {
-      return `${danmakuSource.animeTitle} - ${danmakuSource.episodeTitle}`
+    if (effectiveDanmakuSource) {
+      return `${effectiveDanmakuSource.animeTitle} - ${effectiveDanmakuSource.episodeTitle}`
     }
-    // 自动匹配的情况，显示媒体项名称
+    // 还没匹配到具体来源时，退回显示媒体项名称
     return mediaItem.seriesName || mediaItem.name
   }
 
@@ -2461,6 +2466,16 @@ export function VideoPlayer({
         onSelect={handleSelectDanmaku}
         defaultKeyword={mediaItem.seriesName || mediaItem.name}
         triggerRef={danmakuSelectorButtonRef}
+        currentItem={{
+          type: mediaItem.type,
+          name: mediaItem.name,
+          seriesName: mediaItem.seriesName,
+          parentIndexNumber: mediaItem.parentIndexNumber,
+          indexNumber: mediaItem.indexNumber,
+        }}
+        matchedSource={effectiveDanmakuSource}
+        isMatching={isMatching}
+        isManualSelection={isManualSelection}
       />
 
       <OpenSubtitlesSearchDialog
