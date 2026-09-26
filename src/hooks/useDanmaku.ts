@@ -119,14 +119,20 @@ export function useDanmaku({ mediaItem, enabled = true }: UseDanmakuOptions) {
     staleTime: 30 * 60 * 1000, // 缓存 30 分钟
     gcTime: 30 * 60 * 1000,
     retry: (failureCount, error) => {
-      // 如果是 429 错误（请求过多），不重试
+      // 429 是限流（danmu_api 按分钟计数）。直接放弃会让用户以为"这集没有弹幕"，
+      // 所以拉开间隔重试几次。
       if (error instanceof Error && error.message.includes('429')) {
-        return false
+        return failureCount < 3
       }
       // 其他错误最多重试 2 次
       return failureCount < 2
     },
-    retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 30000), // 指数退避，最多 30 秒
+    retryDelay: (attemptIndex, error) => {
+      if (error instanceof Error && error.message.includes('429')) {
+        return Math.min(5000 * (attemptIndex + 1), 15000) // 5s / 10s / 15s
+      }
+      return Math.min(1000 * 2 ** attemptIndex, 30000) // 指数退避，最多 30 秒
+    },
   })
 
   // 发送弹幕

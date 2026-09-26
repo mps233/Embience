@@ -53,6 +53,20 @@ export function extractEpisodeNumberFromTitle(title?: string): number | null {
 }
 
 /**
+ * 记录「剧名 → 最终命中的搜索关键词」。
+ *
+ * danmu_api 是按分钟计数的限流（连续快速请求会 429），
+ * 带噪音的剧名每次都要试 3 个关键词，同一部剧每集都重跑一遍太浪费；
+ * 记住命中结果后，后续集数第一次就能命中。
+ */
+const resolvedKeywordCache = new Map<string, string>()
+
+/** 清空关键词缓存（主要给测试用，避免用例之间互相影响） */
+export function clearResolvedKeywordCache(): void {
+  resolvedKeywordCache.clear()
+}
+
+/**
  * 弹幕匹配器类
  */
 export class DanmakuMatcher {
@@ -83,23 +97,39 @@ export class DanmakuMatcher {
         return null
       }
 
-      // 第一步：搜索动画
-      console.log('搜索动画:', searchKeywords.anime)
-      let animeResults = await this.apiClient.searchAnime(searchKeywords.anime)
-
-      // 如果没有找到结果，尝试移除年份再搜索一次（降级搜索）
-      if (!animeResults || animeResults.length === 0) {
-        const keywordWithoutYear = this.cleanKeyword(searchKeywords.anime, true)
-        if (keywordWithoutYear !== searchKeywords.anime && keywordWithoutYear.length > 0) {
-          console.log('未找到结果，尝试移除年份后搜索:', keywordWithoutYear)
-          animeResults = await this.apiClient.searchAnime(keywordWithoutYear)
-        }
-      }
-
-      if (!animeResults || animeResults.length === 0) {
-        console.log('未找到匹配的动画:', searchKeywords.anime)
+      // 第一步：搜索动画（关键词逐级放宽，命中即止）
+      const keywordCandidates = this.buildKeywordCandidates(mediaItem)
+      if (keywordCandidates.length === 0) {
+        console.warn('无法构建搜索关键词:', mediaItem)
         return null
       }
+
+      const cachedKeyword = resolvedKeywordCache.get(keywordCandidates[0])
+      const orderedCandidates = cachedKeyword
+        ? [cachedKeyword, ...keywordCandidates.filter((k) => k !== cachedKeyword)]
+        : keywordCandidates
+
+      let animeResults: DanmakuAnimeResult[] = []
+      let matchedKeyword = ''
+      for (const keyword of orderedCandidates) {
+        console.log('搜索动画:', keyword)
+        animeResults = (await this.apiClient.searchAnime(keyword)) || []
+        if (animeResults.length > 0) {
+          matchedKeyword = keyword
+          // 记住这部剧的有效关键词，后续集数不必重新试错
+          resolvedKeywordCache.set(keywordCandidates[0], keyword)
+          break
+        }
+        console.log('该关键词无结果:', keyword)
+      }
+
+      if (animeResults.length === 0) {
+        console.warn('所有关键词均未匹配到动画:', keywordCandidates)
+        return null
+      }
+      console.log(`命中关键词「${matchedKeyword}」，${animeResults.length} 个候选`)
+
+      void searchKeywords
 
       // 选择最佳匹配的动画
       const bestAnime = this.selectBestAnimeMatch(animeResults, mediaItem)
@@ -176,6 +206,59 @@ export class DanmakuMatcher {
       return mediaItem.indexNumber
     }
     return extractEpisodeNumberFromTitle(mediaItem.name)
+  }
+
+  /**
+   * 生成搜索关键词候选列表（按顺序尝试，命中即止）。
+   *
+   * 为什么需要级联：媒体库里的剧名常带一堆噪音，例如
+   * `夏花(2023) 【国产剧】 from tencent`，而 danmu_api 的搜索是字面匹配 ——
+   * 实测多一个字就 0 结果：
+   *   `夏花 【国产剧】 from tencent` → 0 条
+   *   `夏花 from tencent`            → 0 条
+   *   `夏花`                          → 3 条 ✅
+   * 所以从「原始」逐级放宽到「只剩标题」。
+   */
+  private buildKeywordCandidates(mediaItem: MediaItem): string[] {
+    const raw = (mediaItem.seriesName || mediaItem.name || '').trim()
+    if (!raw) {
+      return []
+    }
+
+    // 第 1 级：原始名称
+    // 第 2 级：去掉各类括号（含中文括号）里的版本/来源/分类标注
+    const withoutBrackets = raw
+      .replace(/\[[^\]]*\]/g, ' ')
+      .replace(/\([^)]*\)/g, ' ')
+      .replace(/（[^）]*）/g, ' ')
+      .replace(/【[^】]*】/g, ' ')
+      .replace(/〔[^〕]*〕/g, ' ')
+      .replace(/「[^」]*」/g, ' ')
+      .replace(/《[^》]*》/g, ' ')
+
+    // 第 3 级：再去掉 from 来源、@发布组、画质/编码标签与年份
+    const withoutTags = withoutBrackets
+      .replace(/\bfrom\b[\s\S]*$/i, ' ')
+      .replace(/@[\w.-]+/g, ' ')
+      .replace(
+        /\b(?:4k|8k|1080p|2160p|720p|480p|web-?dl|webrip|bluray|blu-?ray|bdrip|hdtv|remux|hevc|h\.?264|h\.?265|avc|x264|x265|aac|flac|opus|10bit|8bit|hi10p)\b/gi,
+        ' '
+      )
+      .replace(/\b(?:19|20)\d{2}\b/g, ' ')
+
+    const seen = new Set<string>()
+    const candidates: string[] = []
+    for (const candidate of [raw, withoutBrackets, withoutTags]) {
+      const normalized = candidate.replace(/\s+/g, ' ').trim()
+      // 太短的关键词（1 个字符）搜索没有意义，且容易误匹配
+      if (normalized.length < 2 || seen.has(normalized)) {
+        continue
+      }
+      seen.add(normalized)
+      candidates.push(normalized)
+    }
+
+    return candidates
   }
 
   /**

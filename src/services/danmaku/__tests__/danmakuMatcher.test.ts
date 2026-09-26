@@ -7,8 +7,12 @@
  *
  * 现在改为三级策略：标题 → episodeNumber 字段 → 连续编号时的数组下标。
  */
-import { describe, expect, it, vi } from 'vitest'
-import { DanmakuMatcher, extractEpisodeNumberFromTitle } from '../danmakuMatcher'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  clearResolvedKeywordCache,
+  DanmakuMatcher,
+  extractEpisodeNumberFromTitle,
+} from '../danmakuMatcher'
 import type { DanmakuApiClient } from '@/services/api/danmakuClient'
 import type { MediaItem } from '@/types/emby'
 import type { DanmakuAnimeResult } from '@/types/danmaku'
@@ -147,5 +151,112 @@ describe('DanmakuMatcher 集数匹配', () => {
 
     const result = await matcher.matchDanmaku(createEpisodeItem())
     expect(result?.episodeId).toBe('anime-1')
+  })
+})
+
+describe('搜索关键词级联（真实片名带噪音的场景）', () => {
+  beforeEach(() => {
+    // 关键词命中结果会缓存在模块级 Map 里，用例之间要清掉
+    clearResolvedKeywordCache()
+  })
+
+  /** 真实案例：媒体库里的剧名带着年份、中文括号分类标签和来源后缀 */
+  const NOISY_NAME = '夏花(2023) 【国产剧】 from tencent'
+
+  function createRecordingClient(workingKeyword: string) {
+    const searchAnime = vi.fn(async (keyword: string) =>
+      keyword === workingKeyword
+        ? [
+            {
+              animeId: '4133429',
+              animeTitle: '夏花(2023)【国产剧】from tencent',
+              type: 'tvseries',
+              typeDescription: '国产剧',
+              episodes: [
+                { episodeId: 'ep-1', episodeTitle: '无标题', episodeNumber: '1' },
+                { episodeId: 'ep-2', episodeTitle: '无标题', episodeNumber: '2' },
+              ],
+            },
+          ]
+        : []
+    )
+    const client = {
+      searchAnime,
+      getBangumi: vi.fn(async () => ({
+        animeId: '4133429',
+        animeTitle: '夏花(2023)【国产剧】from tencent',
+        type: 'tvseries',
+        typeDescription: '国产剧',
+        episodes: [
+          { episodeId: 'ep-1', episodeTitle: '无标题', episodeNumber: '1' },
+          { episodeId: 'ep-2', episodeTitle: '无标题', episodeNumber: '2' },
+        ],
+      })),
+    } as unknown as DanmakuApiClient
+    return { client, searchAnime }
+  }
+
+  it('原始片名搜不到时，逐级放宽到「只剩标题」并命中', async () => {
+    // 只有「夏花」能搜到（与真实接口行为一致：多一个字就 0 结果）
+    const { client, searchAnime } = createRecordingClient('夏花')
+    const matcher = new DanmakuMatcher(client)
+
+    const result = await matcher.matchDanmaku(
+      createEpisodeItem({ seriesName: NOISY_NAME, name: NOISY_NAME, indexNumber: 2 })
+    )
+
+    // 三个候选依次尝试：原始 → 去括号 → 去标签
+    expect(searchAnime.mock.calls.map((c) => c[0])).toEqual([
+      NOISY_NAME,
+      '夏花 from tencent',
+      '夏花',
+    ])
+    expect(result?.episodeId).toBe('ep-2')
+  })
+
+  it('原始关键词就能搜到时只请求一次', async () => {
+    const { client, searchAnime } = createRecordingClient(NOISY_NAME)
+    const matcher = new DanmakuMatcher(client)
+
+    await matcher.matchDanmaku(createEpisodeItem({ seriesName: NOISY_NAME, name: NOISY_NAME }))
+
+    expect(searchAnime).toHaveBeenCalledTimes(1)
+    expect(searchAnime.mock.calls[0][0]).toBe(NOISY_NAME)
+  })
+
+  it('所有候选都搜不到时返回 null，且不抛异常', async () => {
+    const { client, searchAnime } = createRecordingClient('（都搜不到）')
+    const matcher = new DanmakuMatcher(client)
+
+    const result = await matcher.matchDanmaku(
+      createEpisodeItem({ seriesName: NOISY_NAME, name: NOISY_NAME })
+    )
+
+    expect(result).toBeNull()
+    expect(searchAnime.mock.calls.length).toBeGreaterThan(1)
+  })
+
+  it('剧名过短（1 个字）时不发起无意义的搜索', async () => {
+    const { client, searchAnime } = createRecordingClient('x')
+    const matcher = new DanmakuMatcher(client)
+
+    const result = await matcher.matchDanmaku(createEpisodeItem({ seriesName: '剧', name: '剧' }))
+
+    // 候选被长度过滤掉 → 直接返回，不请求
+    expect(searchAnime).not.toHaveBeenCalled()
+    expect(result).toBeNull()
+  })
+
+  it('只剩括号噪音时最多尝试一次（去括号后为空，不再重复请求）', async () => {
+    const { client, searchAnime } = createRecordingClient('x')
+    const matcher = new DanmakuMatcher(client)
+
+    const result = await matcher.matchDanmaku(
+      createEpisodeItem({ seriesName: '【国产剧】', name: '【国产剧】' })
+    )
+
+    expect(searchAnime).toHaveBeenCalledTimes(1)
+    expect(searchAnime.mock.calls[0][0]).toBe('【国产剧】')
+    expect(result).toBeNull()
   })
 })
