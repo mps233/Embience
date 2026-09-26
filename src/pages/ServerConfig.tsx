@@ -82,6 +82,10 @@ export default function ServerConfig() {
   const [danmakuServerUrl, setDanmakuServerUrl] = useState(
     getStorageItem<string>(STORAGE_KEYS.DANMAKU_SERVER_URL) || DANMAKU_API_URL
   )
+  // 自建 danmu_api 的访问 token（它的 TOKEN 环境变量），会作为地址的路径首段拼上去
+  const [danmakuToken, setDanmakuToken] = useState(
+    getStorageItem<string>(STORAGE_KEYS.DANMAKU_TOKEN) || ''
+  )
   const [isValidating, setIsValidating] = useState(false)
   const [connectionError, setConnectionError] = useState<string | null>(null)
   const [username, setUsername] = useState('')
@@ -188,6 +192,14 @@ export default function ServerConfig() {
         setStorageItem(STORAGE_KEYS.DANMAKU_SERVER_URL, formattedDanmakuUrl)
       } else {
         removeStorageItem(STORAGE_KEYS.DANMAKU_SERVER_URL)
+      }
+
+      // token 与服务器地址一起保存/清除
+      const trimmedDanmakuToken = danmakuToken.trim()
+      if (trimmedDanmakuToken) {
+        setStorageItem(STORAGE_KEYS.DANMAKU_TOKEN, trimmedDanmakuToken)
+      } else {
+        removeStorageItem(STORAGE_KEYS.DANMAKU_TOKEN)
       }
 
       setStep('shift')
@@ -369,7 +381,7 @@ export default function ServerConfig() {
                           </span>
                         </div>
                         <p className={cn('mt-1 text-sm leading-6 text-white/46', COMPACT_HIDE)}>
-                          用于番剧匹配与弹幕加载。留空时将使用默认配置。
+                          用于番剧匹配与弹幕加载。留空时将使用默认配置；自建 danmu_api 且设置了 TOKEN 时，需同时填写下方 Token。
                         </p>
                       </div>
                     </div>
@@ -383,6 +395,20 @@ export default function ServerConfig() {
                       disabled={isValidating || isStep1Locked}
                       className={cn(
                         'h-12 rounded-2xl border-white/8 bg-white/[0.035] px-4 text-white placeholder:text-white/26 focus-visible:border-white/16 focus-visible:ring-white/8',
+                        COMPACT_INPUT
+                      )}
+                    />
+
+                    {/* 自建 danmu_api 若设置了 TOKEN，必须在这里填上（它作为地址的路径首段传递） */}
+                    <Input
+                      id="danmakuToken"
+                      type="text"
+                      placeholder="弹幕服务 Token（自建 danmu_api 设置了 TOKEN 时必填）"
+                      value={danmakuToken}
+                      onChange={(e: React.ChangeEvent<HTMLInputElement>) => setDanmakuToken(e.target.value)}
+                      disabled={isValidating || isStep1Locked}
+                      className={cn(
+                        'mt-3 h-12 rounded-2xl border-white/8 bg-white/[0.035] px-4 text-white placeholder:text-white/26 focus-visible:border-white/16 focus-visible:ring-white/8',
                         COMPACT_INPUT
                       )}
                     />

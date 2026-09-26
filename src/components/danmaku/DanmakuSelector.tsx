@@ -9,7 +9,7 @@ import { Search, Loader2, ChevronRight, X } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { createDanmakuClient } from '@/services/api/danmakuClient'
 import type { DanmakuAnimeResult, DanmakuEpisodeResult } from '@/types/danmaku'
-import { DANMAKU_API_URL } from '@/utils/constants'
+import { buildDanmakuBaseUrl } from '@/utils/constants'
 
 interface DanmakuSelectorProps {
   /** 是否打开 */
@@ -42,7 +42,7 @@ export default function DanmakuSelector({
 
   // 创建弹幕 API 客户端
   const danmakuClient = createDanmakuClient({
-    baseUrl: DANMAKU_API_URL,
+    baseUrl: buildDanmakuBaseUrl(),
   })
 
   // 计算弹出位置
