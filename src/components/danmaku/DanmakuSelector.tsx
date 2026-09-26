@@ -37,6 +37,8 @@ interface DanmakuSelectorProps {
   isMatching?: boolean
   /** 当前来源是否为手动选择 */
   isManualSelection?: boolean
+  /** 弹幕加载失败的原因（已翻译成可读提示），null 表示没有错误 */
+  errorText?: string | null
 }
 
 /**
@@ -52,6 +54,7 @@ export default function DanmakuSelector({
   matchedSource,
   isMatching = false,
   isManualSelection = false,
+  errorText = null,
 }: DanmakuSelectorProps) {
   const [keyword, setKeyword] = useState(defaultKeyword)
   const [searchKeyword, setSearchKeyword] = useState(defaultKeyword)
@@ -67,12 +70,22 @@ export default function DanmakuSelector({
   // 「当前播放」定位：让用户一眼确认面板里的搜索结果对应第几季第几集
   const currentItemLabel = currentItem ? formatEpisodeLabel(currentItem) : ''
   const hasMatchedSource = !!matchedSource
-  const sourceLabel = isMatching
-    ? '正在匹配…'
-    : matchedSource
-      ? `${matchedSource.animeTitle} - ${matchedSource.episodeTitle}`
-      : '未匹配到弹幕，可在下方手动搜索'
-  const sourceHint = isMatching ? '自动' : hasMatchedSource ? (isManualSelection ? '手动选择' : '自动匹配') : ''
+  const sourceLabel = errorText
+    ? `加载失败：${errorText}`
+    : isMatching
+      ? '正在匹配…'
+      : matchedSource
+        ? `${matchedSource.animeTitle} - ${matchedSource.episodeTitle}`
+        : '未匹配到弹幕，可在下方手动搜索'
+  const sourceHint = errorText
+    ? ''
+    : isMatching
+      ? '自动'
+      : hasMatchedSource
+        ? isManualSelection
+          ? '手动选择'
+          : '自动匹配'
+        : ''
 
   // 计算弹出位置
   useEffect(() => {
@@ -227,11 +240,13 @@ export default function DanmakuSelector({
                 <span className="flex-shrink-0 text-xs text-white/45">弹幕来源</span>
                 <span
                   className={`min-w-0 flex-1 truncate text-xs ${
-                    isMatching
-                      ? 'text-white/55'
-                      : hasMatchedSource
-                        ? 'text-white/85'
-                        : 'text-amber-300/90'
+                    errorText
+                      ? 'text-red-300/90'
+                      : isMatching
+                        ? 'text-white/55'
+                        : hasMatchedSource
+                          ? 'text-white/85'
+                          : 'text-amber-300/90'
                   }`}
                   title={sourceLabel}
                 >

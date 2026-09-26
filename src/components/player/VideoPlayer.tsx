@@ -325,6 +325,7 @@ export function VideoPlayer({
     isMatching,
     isLoadingDanmaku,
     hasDanmaku,
+    danmakuError,
     selectDanmaku,
     autoMatchSource,
     isManualSelection,
@@ -1828,6 +1829,11 @@ export function VideoPlayer({
     if (isMatching || isLoadingDanmaku) {
       return '加载中...'
     }
+    if (danmakuError) {
+      // 失败必须说出来：之前这里静默显示"点击搜索弹幕"，
+      // 用户完全看不出是 401、跨域还是该集确实没有弹幕
+      return `弹幕加载失败：${getDanmakuErrorText()}`
+    }
     if (!hasDanmaku) {
       return '点击搜索弹幕'
     }
@@ -1836,6 +1842,25 @@ export function VideoPlayer({
     }
     // 还没匹配到具体来源时，退回显示媒体项名称
     return mediaItem.seriesName || mediaItem.name
+  }
+
+  /** 把弹幕加载错误翻译成可操作的提示 */
+  const getDanmakuErrorText = (): string => {
+    const message = danmakuError instanceof Error ? danmakuError.message : String(danmakuError || '')
+
+    if (message.includes('401') || message.includes('403')) {
+      return '鉴权失败，请检查弹幕服务器地址与 Token'
+    }
+    if (message.includes('Failed to fetch') || message.includes('NetworkError')) {
+      return '网络或跨域被拦截，请检查弹幕服务器地址'
+    }
+    if (message.includes('429')) {
+      return '请求过于频繁，请稍后再试'
+    }
+    if (message.includes('404')) {
+      return '该剧集在弹幕库中不存在'
+    }
+    return message || '未知错误'
   }
 
   const windowedPlayerWidth = videoContainerSize.width > 0 ? `${videoContainerSize.width}px` : '100%'
@@ -2476,6 +2501,7 @@ export function VideoPlayer({
         matchedSource={effectiveDanmakuSource}
         isMatching={isMatching}
         isManualSelection={isManualSelection}
+        errorText={danmakuError ? getDanmakuErrorText() : null}
       />
 
       <OpenSubtitlesSearchDialog

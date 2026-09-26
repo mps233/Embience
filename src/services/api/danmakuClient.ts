@@ -108,7 +108,15 @@ export class DanmakuApiClient {
     try {
       // 添加 format=json 参数
       const response = await fetch(`${this.baseUrl}/api/v2/comment/${episodeId}?format=json`)
-      
+
+      // danmu_api 在「该集没有弹幕」时返回的是 404 + {count:0, comments:[]}
+      // （见其 dandan-api.js），这不是错误。若当错误抛出，界面会显示加载失败，
+      // 而正确的表现是空列表 → 播放器提示"暂无弹幕"。
+      if (response.status === 404) {
+        console.info('该剧集在弹幕库中没有弹幕:', episodeId)
+        return []
+      }
+
       if (!response.ok) {
         throw new Error(`获取弹幕失败: ${response.status} ${response.statusText}`)
       }

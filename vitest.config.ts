@@ -19,6 +19,7 @@ const MAINTAINED_TESTS = [
   'src/services/player/__tests__/libmediaElement.test.ts',
   'src/services/subtitles/__tests__/assRenderer.test.ts',
   'src/services/api/__tests__/mediaServer.test.ts',
+  'src/services/api/__tests__/danmakuClient.test.ts',
   'src/utils/__tests__/danmakuBaseUrl.test.ts',
   'src/utils/__tests__/formatEpisodeLabel.test.ts',
   'src/stores/__tests__/danmakuDefaults.test.ts',
