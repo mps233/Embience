@@ -161,8 +161,19 @@ export default function ServerConfig() {
         serverType: connection.serverType,
       })
 
-      const publicUsers = await client.get('/Users/Public', undefined, { skipAuth: true })
-      console.log('服务器连接成功（通过 /Users/Public）:', publicUsers)
+      // /Users/Public 是「列出公开用户」的免鉴权接口，但部分服务端（例如经过网关加固的
+      // 自建发行版）会把它锁起来，直接返回 401/403。
+      // 这不该阻塞连接：真正的凭据校验发生在登录步骤（AuthenticateByName），
+      // 而服务端是否可用已由 detectMediaServer 的 /System/Info 探测确认。
+      try {
+        const publicUsers = await client.get('/Users/Public', undefined, { skipAuth: true })
+        console.log('服务器连接成功（通过 /Users/Public）:', publicUsers)
+      } catch (error) {
+        console.warn(
+          '服务端未开放 /Users/Public（可能是被加固的自建服务端），跳过用户列表，直接进入登录',
+          error
+        )
+      }
 
       hasInitializedFromStoreRef.current = true
       setServerUrl(connection.serverUrl)
@@ -192,6 +203,15 @@ export default function ServerConfig() {
       if (err instanceof Error) {
         if (err.message.includes('网络连接失败')) {
           setConnectionError('无法连接到服务器，请检查服务器地址和网络连接')
+        } else if (err.message.includes('会话已过期')) {
+          // 连接阶段（未登录）就返回 401：说明该地址不是 Emby/Jellyfin 服务端。
+          // 真正的 Emby/Jellyfin 的 /Users/Public 是免鉴权接口，正常会返回公开用户列表；
+          // 站点官网或站点自有 API（例如 v1.xxx.com 这类）会直接 401。
+          setConnectionError(
+            '连接失败：该地址返回 401，不像是一个 Emby / Jellyfin 服务端。' +
+              '请填写「媒体服务器」的地址（形如 https://emby.example.com:443），' +
+              '而不是站点官网或站点 API 地址。'
+          )
         } else if (err.message.includes('请求失败')) {
           setConnectionError('服务器响应异常，请确认这是一个有效的 Emby 或 Jellyfin 服务器地址')
         } else {

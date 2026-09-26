@@ -10,8 +10,7 @@ import { getStorageItem, setStorageItem } from '@/utils/storage'
 import { STORAGE_KEYS, APP_VERSION, CLIENT_NAME, RETRY_CONFIG } from '@/utils/constants'
 import {
   getApiBaseUrl,
-  getAuthorizationScheme,
-  getTokenHeaderName,
+  buildAuthorizationHeader,
   type MediaServerType,
 } from './mediaServer'
 
@@ -73,14 +72,12 @@ export class EmbyApiClient {
         // 检查是否跳过用户令牌认证
         const shouldSkipAuth = config.headers['skipAuth'] === 'true'
         
-        // 始终添加基本的 Authorization 头（设备信息）
-        config.headers['Authorization'] = this.buildAuthHeader()
-        
-        // 只有在不跳过认证且有 token 时才添加对应服务端的 token 头
-        if (!shouldSkipAuth && this.accessToken) {
-          config.headers[getTokenHeaderName(this.serverType)] = this.accessToken
-        }
-        
+        // 始终添加 Authorization 头（设备信息 + 令牌）
+        // 注意：令牌只放在这个头里，不要再加 X-Emby-Token（见 buildAuthHeader 注释）
+        config.headers['Authorization'] = this.buildAuthHeader({
+          includeToken: !shouldSkipAuth,
+        })
+
         // 移除自定义标记
         delete config.headers['skipAuth']
         return config
@@ -137,22 +134,21 @@ export class EmbyApiClient {
   /**
    * 构建 Authorization 请求头
    */
-  private buildAuthHeader(): string {
+  private buildAuthHeader(options: { includeToken?: boolean } = {}): string {
     const { client, device, deviceId, version } = this.deviceInfo
-    const userId = this.accessToken ? '' : '' // 如果需要 UserId，可以从存储中获取
+    const { includeToken = false } = options
 
-    const parts = [
-      `Client="${client}"`,
-      `Device="${device}"`,
-      `DeviceId="${deviceId}"`,
-      `Version="${version}"`,
-    ]
-
-    if (userId) {
-      parts.unshift(`UserId="${userId}"`)
-    }
-
-    return `${getAuthorizationScheme(this.serverType)} ${parts.join(', ')}`
+    // 令牌统一放进 Authorization 头（Emby/Jellyfin 标准鉴权方式）。
+    // 详见 buildAuthorizationHeader 注释：改用 X-Emby-Token 会被部分服务端的
+    // CORS 白名单挡住，导致所有接口预检失败、页面什么都拉不到。
+    return buildAuthorizationHeader({
+      serverType: this.serverType,
+      client,
+      device,
+      deviceId,
+      version,
+      token: includeToken ? (this.accessToken ?? undefined) : undefined,
+    })
   }
 
   /**
@@ -215,7 +211,7 @@ export class EmbyApiClient {
     // 网络错误
     if (!error.response) {
       console.error('网络错误:', error.message)
-      throw new Error('网络连接失败，请检查您的网络连接')
+      throw this.decorateError(new Error('网络连接失败，请检查您的网络连接'))
     }
 
     const { status, data } = error.response
@@ -230,22 +226,45 @@ export class EmbyApiClient {
           console.error('认证失败: 令牌无效或已过期')
         }
         // 清除认证信息（由调用方处理）
-        throw new Error('会话已过期，请重新登录')
+        throw this.decorateError(new Error('会话已过期，请重新登录'), status)
 
       case 404:
         console.error('资源未找到:', error.config?.url)
-        throw new Error('请求的内容未找到')
+        throw this.decorateError(new Error('请求的内容未找到'), status)
 
       case 500:
       case 502:
       case 503:
         console.error('服务器错误:', status, data)
-        throw new Error('服务器错误，请稍后重试')
+        throw this.decorateError(new Error('服务器错误，请稍后重试'), status)
 
       default:
         console.error('API 错误:', status, data)
-        throw new Error(`请求失败: ${status}`)
+        throw this.decorateError(new Error(`请求失败: ${status}`), status)
     }
+  }
+
+  /**
+   * 把 HTTP 状态码挂到抛出的 Error 上。
+   *
+   * 必要性：响应拦截器会把 AxiosError 转换成普通 Error，导致后面的重试判断
+   * 看不到 error.response，于是**任何 4xx 都被误当成网络错误重试 3 次**
+   * （1s/2s/4s 退避，用户白等约 7 秒才看到错误提示）。
+   */
+  private decorateError(error: Error, status?: number): Error {
+    if (status !== undefined) {
+      ;(error as Error & { status?: number }).status = status
+    }
+    return error
+  }
+
+  /** 从已抛出的 Error 上读回 HTTP 状态码（见 decorateError） */
+  private getErrorStatus(error: unknown): number | undefined {
+    if (error && typeof error === 'object' && 'status' in error) {
+      const status = (error as { status?: unknown }).status
+      return typeof status === 'number' ? status : undefined
+    }
+    return undefined
   }
 
   /**
@@ -291,18 +310,26 @@ export class EmbyApiClient {
    * 判断是否应该重试
    */
   private shouldRetry(error: AxiosError): boolean {
-    // 网络错误应该重试
-    if (!error.response) {
+    // 状态码可能来自 AxiosError，也可能是被拦截器转换后的普通 Error
+    const status = error.response?.status ?? this.getErrorStatus(error)
+
+    // 真正无法判断状态码时才是网络错误，值得重试
+    if (status === undefined) {
       return true
     }
 
     // 5xx 服务器错误应该重试
-    const status = error.response.status
     if (status >= 500 && status < 600) {
       return true
     }
 
-    // 其他错误不重试
+    // 408 请求超时 / 429 限流 可以重试
+    if (status === 408 || status === 429) {
+      return true
+    }
+
+    // 其余 4xx（401 认证失败、403 无权限、404 不存在等）重试没有意义，
+    // 只会让用户白等 1s + 2s + 4s 的退避
     return false
   }
 
