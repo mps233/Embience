@@ -284,47 +284,47 @@ miaona/embience
 
 ## Screenshots
 
-建议将截图放到 `docs/screenshots/` 目录，并按以下文件名命名。
+以下截图取自真实运行的界面（1920x1080）。新增或替换截图时，请沿用 `docs/screenshots/` 下现有文件名，README 的引用才不需要改动。
 
 ### 1. 服务器配置页
 
-![服务器配置页](docs/screenshots/01-server-config.png)
+![服务器配置页](docs/screenshots/01-server-config.webp)
 
 ### 2. 登录页
 
-![登录页](docs/screenshots/02-login.png)
+![登录页](docs/screenshots/02-login.webp)
 
 ### 3. 首页（Hero + 分区）
 
-![首页 Hero 与分区](docs/screenshots/03-home-hero.png)
+![首页 Hero 与分区](docs/screenshots/03-home-hero.webp)
 
 ### 4. 媒体库页（排序）
 
-![媒体库页](docs/screenshots/04-library-sort.png)
+![媒体库页](docs/screenshots/04-library-sort.webp)
 
 ### 5. 搜索页（有结果）
 
-![搜索结果页](docs/screenshots/05-search-results.png)
+![搜索结果页](docs/screenshots/05-search-results.webp)
 
 ### 6. 搜索页（空状态）
 
-![搜索空状态](docs/screenshots/06-search-empty.png)
+![搜索空状态](docs/screenshots/06-search-empty.webp)
 
 ### 7. 收藏页
 
-![收藏页](docs/screenshots/07-favorites.png)
+![收藏页](docs/screenshots/07-favorites.webp)
 
 ### 8. 媒体详情页
 
-![媒体详情页](docs/screenshots/08-media-detail.png)
+![媒体详情页](docs/screenshots/08-media-detail.webp)
 
 ### 9. 播放页（控制栏）
 
-![播放页控制栏](docs/screenshots/09-player-controls.png)
+![播放页控制栏](docs/screenshots/09-player-controls.webp)
 
 ### 10. 播放页（弹幕）
 
-![播放页弹幕功能](docs/screenshots/10-player-danmaku.png)
+![播放页弹幕功能](docs/screenshots/10-player-danmaku.webp)
 
 ### 截图规范
 
@@ -332,7 +332,7 @@ miaona/embience
 - 额外补一张移动端（建议 `390x844`，可选首页或播放器）
 - 使用同一账号与同一媒体库，保证截图风格一致
 - 推荐隐藏浏览器书签栏与无关插件 UI
-- 若包含个人媒体信息，请先打码后再提交
+- 公开前检查并清理令牌、服务器地址、个人媒体信息等敏感内容
 
 ## 相关链接
 
