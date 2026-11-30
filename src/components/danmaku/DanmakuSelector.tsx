@@ -193,12 +193,10 @@ export default function DanmakuSelector({
       {open && (
         <div
           ref={panelRef}
-          className="fixed w-[400px] max-h-[480px] rounded-2xl border flex flex-col overflow-hidden z-50 animate-in slide-in-from-bottom-2 duration-200"
+          className="fixed w-[400px] max-h-[480px] rounded-2xl border border-white/15 bg-app-overlay flex flex-col overflow-hidden z-50 animate-in slide-in-from-bottom-2 duration-200"
           style={{
             bottom: `${position.bottom}px`,
             right: `${position.right}px`,
-            background: 'rgba(0, 0, 0, 0.75)',
-            borderColor: 'rgba(255, 255, 255, 0.15)',
             boxShadow: '0 8px 32px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.1) inset',
             backdropFilter: 'blur(40px) saturate(180%)',
             WebkitBackdropFilter: 'blur(40px) saturate(180%)',

@@ -93,7 +93,7 @@ export default function ApiClientDemo() {
             <button
               onClick={testConnection}
               disabled={loading}
-              className="px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 disabled:bg-gray-400 disabled:cursor-not-allowed"
+              className="px-4 py-2 bg-theme text-white rounded-lg hover:bg-theme/90 disabled:bg-white/20 disabled:cursor-not-allowed"
             >
               测试服务器连接
             </button>

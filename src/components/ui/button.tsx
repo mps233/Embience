@@ -9,7 +9,7 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        default: "relative overflow-hidden border border-white/25 bg-white/15 text-white backdrop-blur-md hover:border-white/40 hover:shadow-glow-rainbow hover:-translate-y-0.5 focus-visible:shadow-[0_0_0_3px_rgba(202,215,255,0.4),0_0_20px_rgba(202,215,255,0.3)] dark:bg-white/10 dark:border-white/20 before:absolute before:inset-0 before:bg-rainbow-gradient before:opacity-20 before:transition-opacity hover:before:opacity-40",
+        default: "relative overflow-hidden border border-white/25 bg-white/15 text-white backdrop-blur-md hover:border-white/40 hover:shadow-glow-rainbow hover:-translate-y-0.5 focus-visible:shadow-[0_0_0_3px_rgb(var(--glass-blue-rgb)/0.4),0_0_20px_rgb(var(--glass-blue-rgb)/0.3)] dark:bg-white/10 dark:border-white/20 before:absolute before:inset-0 before:bg-rainbow-gradient before:opacity-20 before:transition-opacity hover:before:opacity-40",
         destructive:
           "relative overflow-hidden border border-red-400/30 bg-red-500/20 text-white backdrop-blur-md hover:bg-red-500/30 hover:border-red-400/50 hover:shadow-[0_0_20px_rgba(239,68,68,0.3)]",
         outline:

@@ -116,9 +116,10 @@ function App() {
             element={
               <ProtectedRoute>
                 <Layout>
-                  <div className="p-8">
-                    <h1 className="text-2xl font-bold mb-4">播放列表</h1>
-                    <p className="text-muted-foreground">播放列表页面即将推出...</p>
+                  {/* 水平边距由 Layout 的 PAGE_GUTTER 提供，此处只留纵向间距 */}
+                  <div className="pb-8">
+                    <h1 className="text-2xl font-bold mb-4 text-white/95">播放列表</h1>
+                    <p className="text-white/55">播放列表页面即将推出...</p>
                   </div>
                 </Layout>
               </ProtectedRoute>

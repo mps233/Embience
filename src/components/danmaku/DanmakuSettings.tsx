@@ -53,12 +53,10 @@ export default function DanmakuSettings() {
       </DropdownMenuTrigger>
       
       <DropdownMenuContent 
-        className="w-72 rounded-2xl border shadow-2xl z-50 p-0"
+        className="w-72 rounded-2xl border border-white/15 bg-app-overlay shadow-2xl z-50 p-0"
         style={{
-          background: 'rgba(0, 0, 0, 0.75)',
           backdropFilter: 'blur(40px) saturate(180%)',
           WebkitBackdropFilter: 'blur(40px) saturate(180%)',
-          borderColor: 'rgba(255, 255, 255, 0.15)',
           boxShadow: '0 8px 32px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.1) inset',
         }}
       >

@@ -2,11 +2,24 @@ import { useState, useEffect } from 'react'
 import * as React from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Search as SearchIcon, X } from 'lucide-react'
-import Header from '../components/layout/Header'
+import Layout from '../components/layout/Layout'
 import MediaGrid from '../components/media/MediaGrid'
 import { useAuthStore } from '../stores/authStore'
 import { createEmbyClient } from '../services/api/embyClient'
 import { createMediaService } from '../services/media/mediaService'
+import { filterClass } from '../lib/uiStyles'
+
+/**
+ * 类型筛选项 —— 与收藏页共用同一套胶囊样式，保证跨页视觉一致。
+ */
+const FILTER_OPTIONS = [
+  { value: 'all', label: '全部' },
+  { value: 'Movie', label: '电影' },
+  { value: 'Series', label: '电视剧' },
+  { value: 'Audio', label: '音乐' },
+] as const
+
+type FilterValue = (typeof FILTER_OPTIONS)[number]['value']
 
 /**
  * 搜索页面组件
@@ -16,7 +29,7 @@ export default function Search() {
   const { user, serverUrl, serverType, accessToken } = useAuthStore()
   const [searchTerm, setSearchTerm] = useState('')
   const [debouncedSearchTerm, setDebouncedSearchTerm] = useState('')
-  const [selectedType, setSelectedType] = useState<'all' | 'Movie' | 'Series' | 'Audio'>('all')
+  const [selectedType, setSelectedType] = useState<FilterValue>('all')
 
   // 创建服务实例
   const apiClient = createEmbyClient({
@@ -157,10 +170,8 @@ export default function Search() {
   }
 
   return (
-    <div className="min-h-screen" style={{ background: '#17181A' }}>
-      <Header />
-      
-      <div className="px-8 sm:px-12 md:px-16 lg:px-20 xl:px-32 pt-20 pb-8">
+    <Layout>
+      <div className="pb-8">
         {/* 页面标题 */}
         <div className="mb-8">
           <div className="flex items-center gap-4 mb-6">
@@ -168,7 +179,7 @@ export default function Search() {
               搜索媒体
             </h1>
             {matchedGenres.length > 0 && debouncedSearchTerm && (
-              <span className="px-3 py-1.5 bg-blue-500/20 border border-blue-500/30 rounded-lg text-sm text-blue-400">
+              <span className="rounded-lg border border-theme/30 bg-theme/15 px-3 py-1.5 text-sm text-theme">
                 流派: {matchedGenres.join(', ')}
               </span>
             )}
@@ -199,46 +210,15 @@ export default function Search() {
 
           {/* 类型筛选 */}
           <div className="flex items-center gap-2">
-            <button
-              onClick={() => setSelectedType('all')}
-              className={`px-4 py-2 rounded-lg text-sm font-medium transition-all duration-200 ${
-                selectedType === 'all'
-                  ? 'bg-white/[0.12] text-white ring-1 ring-white/[0.12]'
-                  : 'bg-white/[0.04] text-white/85 hover:bg-white/[0.08] border border-white/[0.12]'
-              }`}
-            >
-              全部
-            </button>
-            <button
-              onClick={() => setSelectedType('Movie')}
-              className={`px-4 py-2 rounded-lg text-sm font-medium transition-all duration-200 ${
-                selectedType === 'Movie'
-                  ? 'bg-white/[0.12] text-white ring-1 ring-white/[0.12]'
-                  : 'bg-white/[0.04] text-white/85 hover:bg-white/[0.08] border border-white/[0.12]'
-              }`}
-            >
-              电影
-            </button>
-            <button
-              onClick={() => setSelectedType('Series')}
-              className={`px-4 py-2 rounded-lg text-sm font-medium transition-all duration-200 ${
-                selectedType === 'Series'
-                  ? 'bg-white/[0.12] text-white ring-1 ring-white/[0.12]'
-                  : 'bg-white/[0.04] text-white/85 hover:bg-white/[0.08] border border-white/[0.12]'
-              }`}
-            >
-              电视剧
-            </button>
-            <button
-              onClick={() => setSelectedType('Audio')}
-              className={`px-4 py-2 rounded-lg text-sm font-medium transition-all duration-200 ${
-                selectedType === 'Audio'
-                  ? 'bg-white/[0.12] text-white ring-1 ring-white/[0.12]'
-                  : 'bg-white/[0.04] text-white/85 hover:bg-white/[0.08] border border-white/[0.12]'
-              }`}
-            >
-              音乐
-            </button>
+            {FILTER_OPTIONS.map((option) => (
+              <button
+                key={option.value}
+                onClick={() => setSelectedType(option.value)}
+                className={filterClass(selectedType === option.value)}
+              >
+                {option.label}
+              </button>
+            ))}
           </div>
         </div>
 
@@ -252,7 +232,7 @@ export default function Search() {
         {/* 加载状态 */}
         {isLoading && (
           <div className="flex justify-center items-center py-20">
-            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-white/20"></div>
+            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-theme"></div>
           </div>
         )}
 
@@ -268,9 +248,13 @@ export default function Search() {
           <div className="flex flex-col items-center justify-center py-32">
             {/* 图标容器 */}
             <div className="relative mb-8">
-              <div className="absolute inset-0 bg-gradient-to-br from-blue-500/20 to-purple-500/20 blur-3xl rounded-full"></div>
+              {/* 光晕跟随主题色，不再写死蓝/紫 */}
+              <div
+                className="absolute inset-0 rounded-full blur-3xl"
+                style={{ background: 'rgb(var(--theme-color-rgb) / 0.25)' }}
+              />
               <div className="relative bg-white/[0.06] backdrop-blur-sm rounded-full p-8 border border-white/[0.08]">
-                <SearchIcon className="w-20 h-20 text-blue-500/80" />
+                <SearchIcon className="w-20 h-20 text-theme" />
               </div>
             </div>
 
@@ -302,10 +286,10 @@ export default function Search() {
           <div className="flex flex-col items-center justify-center py-32">
             {/* 图标容器 */}
             <div className="relative mb-8">
-              <div className="absolute inset-0 bg-gradient-to-br from-gray-500/20 to-gray-600/20 blur-3xl rounded-full"></div>
+              <div className="absolute inset-0 rounded-full bg-white/[0.08] blur-3xl"></div>
               <div className="relative bg-white/[0.06] backdrop-blur-sm rounded-full p-8 border border-white/[0.08]">
                 <svg 
-                  className="w-20 h-20 text-gray-500/80" 
+                  className="w-20 h-20 text-white/30" 
                   fill="none" 
                   stroke="currentColor" 
                   viewBox="0 0 24 24"
@@ -335,6 +319,6 @@ export default function Search() {
           <MediaGrid items={searchResults} />
         )}
       </div>
-    </div>
+    </Layout>
   )
 }

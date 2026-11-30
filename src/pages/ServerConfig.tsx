@@ -267,8 +267,8 @@ export default function ServerConfig() {
   }
 
   return (
-    <div className={cn('relative h-[100dvh] overflow-hidden bg-[#0b0d12] p-4', COMPACT_PAGE)}>
-      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(255,255,255,0.11),transparent_24%),linear-gradient(180deg,#10131a_0%,#0b0d12_48%,#090b10_100%)]" />
+    <div className={cn('relative h-[100dvh] overflow-hidden bg-app-setup p-4', COMPACT_PAGE)}>
+      <div className="pointer-events-none absolute inset-0 bg-setup-backdrop" />
       <div className="pointer-events-none absolute inset-x-0 top-0 h-40 bg-[linear-gradient(180deg,rgba(255,255,255,0.08),transparent)] opacity-60" />
 
       <div className={cn('relative mx-auto flex h-full max-w-6xl items-start justify-center py-6', COMPACT_STACK)}>

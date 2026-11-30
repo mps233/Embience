@@ -196,7 +196,7 @@ export default function OpenSubtitlesSearchDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-3xl border-white/10 bg-[#111318]/95 p-0 text-white shadow-2xl backdrop-blur-2xl">
+      <DialogContent className="max-w-3xl border-white/10 bg-app-surface-strong/95 p-0 text-white shadow-2xl backdrop-blur-2xl">
         <DialogHeader className="border-b border-white/10 px-6 py-5">
           <DialogTitle className="text-white">搜索 ASSRT</DialogTitle>
           <DialogDescription className="text-white/55">

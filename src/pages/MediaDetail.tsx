@@ -21,10 +21,11 @@ import {
   formatProgressPercent,
   resolvePlayAction,
 } from '@/services/player/playbackState'
-import Layout from '@/components/layout/Layout'
+import Layout, { PAGE_GUTTER, PAGE_GUTTER_LEFT } from '@/components/layout/Layout'
 import { ArrowLeft, Star, Heart, ExternalLink, Youtube } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import MediaCard from '@/components/media/MediaCard'
+import { cn } from '@/lib/utils'
 import type { MediaStream, MediaItem } from '@/types/emby'
 
 /**
@@ -401,10 +402,10 @@ export default function MediaDetail() {
   if (isLoading) {
     return (
       <Layout>
-        <div className="flex items-center justify-center min-h-[60vh]">
+        <div className="flex min-h-[60vh] items-center justify-center">
           <div className="text-center">
-            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary mx-auto mb-4"></div>
-            <p className="text-muted-foreground">加载中...</p>
+            <div className="mx-auto mb-4 h-12 w-12 animate-spin rounded-full border-b-2 border-theme"></div>
+            <p className="text-white/60">加载中...</p>
           </div>
         </div>
       </Layout>
@@ -415,9 +416,9 @@ export default function MediaDetail() {
   if (error || !item) {
     return (
       <Layout>
-        <div className="flex items-center justify-center min-h-[60vh]">
+        <div className="flex min-h-[60vh] items-center justify-center">
           <div className="text-center">
-            <p className="text-destructive mb-4">加载失败</p>
+            <p className="mb-4 text-red-400">加载失败</p>
             <Button onClick={() => navigate(-1)}>返回</Button>
           </div>
         </div>
@@ -445,7 +446,7 @@ export default function MediaDetail() {
   const subtitleStreams = mediaSource?.mediaStreams?.filter((s: MediaStream) => s.type === 'Subtitle') || []
   
   return (
-    <Layout>
+    <Layout bleed>
       {/* 背景图 - 与首页保持一致 */}
       {backdropUrl && (
         <div className="absolute left-0 right-0 top-0 z-0 h-[100vh] overflow-hidden pointer-events-none">
@@ -456,20 +457,19 @@ export default function MediaDetail() {
               className="h-full w-full object-cover"
             />
             {/* 深色渐变遮罩 - 与首页保持一致 */}
-            <div className="absolute inset-0" style={{ background: 'linear-gradient(to bottom, rgba(0, 0, 0, 0.4), rgba(0, 0, 0, 0.7) 80%, #17181A)' }} />
+            <div className="absolute inset-0" style={{ background: 'linear-gradient(to bottom, rgba(0, 0, 0, 0.4), rgba(0, 0, 0, 0.7) 80%, var(--app-bg))' }} />
           </div>
         </div>
       )}
 
       {/* 内容区域 */}
       <div className="relative z-10">
-        {/* 返回按钮 - 固定在左上角 */}
-        <div className="absolute left-8 top-8 z-20">
+        {/* 返回按钮 - 与正文左边界对齐 */}
+        <div className={cn('absolute top-8 z-20', PAGE_GUTTER_LEFT)}>
           <button
             onClick={() => navigate(-1)}
-            className="flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold text-white/90 transition-all duration-200 hover:text-white hover:scale-[1.02] hover:bg-white/[0.12] active:scale-[0.98] ring-1 ring-white/[0.12] backdrop-blur-xl"
+            className="flex items-center gap-2 rounded-xl bg-app-panel px-5 py-2.5 text-sm font-semibold text-white/90 ring-1 ring-white/[0.12] backdrop-blur-xl transition-all duration-200 hover:scale-[1.02] hover:bg-white/[0.12] hover:text-white active:scale-[0.98]"
             style={{
-              background: 'rgba(10, 10, 10, 0.6)',
               boxShadow: '0 4px 16px rgba(0, 0, 0, 0.3), 0 0 0 1px rgba(255, 255, 255, 0.08) inset'
             }}
           >
@@ -479,7 +479,7 @@ export default function MediaDetail() {
         </div>
 
         {/* Hero 区域 - Apple TV 风格 */}
-        <div className="container mx-auto px-8 pt-24 pb-16">
+        <div className={cn('pt-24 pb-16', PAGE_GUTTER)}>
           <div className="flex flex-col gap-12 lg:flex-row lg:items-start">
             {/* 海报 */}
             {primaryImageUrl && (
@@ -794,8 +794,8 @@ export default function MediaDetail() {
       </div>
 
       {/* 详细信息区域 - 深色背景 */}
-      <div className="relative pt-12" style={{ background: 'linear-gradient(to bottom, transparent, rgba(23, 24, 26, 0.8), #17181A)' }}>
-          <div className="container mx-auto px-8 py-16 space-y-12">
+      <div className="relative pt-12" style={{ background: 'linear-gradient(to bottom, transparent, rgb(var(--app-bg-rgb) / 0.8), var(--app-bg))' }}>
+          <div className={cn('py-16 space-y-12', PAGE_GUTTER)}>
             
             {/* 季和剧集 */}
             {shouldFetchChildren && (seasons.length > 0 || episodes.length > 0 || sameSeasonEpisodes.length > 0) && (
@@ -958,7 +958,7 @@ export default function MediaDetail() {
                   {/* 视频信息 */}
                   {videoStream && (
                     <div className="rounded-xl border p-5 backdrop-blur-xl" style={{
-                      backgroundColor: 'rgba(37, 38, 41, 0.6)',
+                      backgroundColor: 'rgb(var(--app-elevated-rgb) / 0.6)',
                       borderColor: 'rgba(255, 255, 255, 0.12)',
                       boxShadow: '0 4px 16px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.1)'
                     }}>
@@ -999,7 +999,7 @@ export default function MediaDetail() {
                   {/* 音频信息 */}
                   {audioStreams.length > 0 && (
                     <div className="rounded-xl border p-5 backdrop-blur-xl" style={{
-                      backgroundColor: 'rgba(37, 38, 41, 0.6)',
+                      backgroundColor: 'rgb(var(--app-elevated-rgb) / 0.6)',
                       borderColor: 'rgba(255, 255, 255, 0.12)',
                       boxShadow: '0 4px 16px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.1)'
                     }}>
@@ -1044,7 +1044,7 @@ export default function MediaDetail() {
                   {/* 文件信息 */}
                   {mediaSource && (
                     <div className="rounded-xl border p-5 backdrop-blur-xl" style={{
-                      backgroundColor: 'rgba(37, 38, 41, 0.6)',
+                      backgroundColor: 'rgb(var(--app-elevated-rgb) / 0.6)',
                       borderColor: 'rgba(255, 255, 255, 0.12)',
                       boxShadow: '0 4px 16px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.1)'
                     }}>

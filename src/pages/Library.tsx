@@ -11,7 +11,7 @@ import { createEmbyClient } from '@/services/api/embyClient'
 import { createMediaService } from '@/services/media/mediaService'
 import { useMediaItems, useMediaDetail } from '@/hooks/useMedia'
 import MediaGrid from '@/components/media/MediaGrid'
-import Header from '@/components/layout/Header'
+import Layout from '@/components/layout/Layout'
 import {
   Select,
   SelectContent,
@@ -136,43 +136,39 @@ export default function Library() {
   // 加载状态
   if (isLoading) {
     return (
-      <div className="min-h-screen" style={{ background: '#17181A' }}>
-        <Header />
-        <div className="flex items-center justify-center min-h-[600px] pt-20">
+      <Layout>
+        <div className="flex min-h-[60vh] items-center justify-center">
           <div className="text-center">
-            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-white mx-auto mb-4"></div>
-            <p className="text-white">加载中...</p>
+            <div className="mx-auto mb-4 h-12 w-12 animate-spin rounded-full border-b-2 border-theme"></div>
+            <p className="text-white/70">加载中...</p>
           </div>
         </div>
-      </div>
+      </Layout>
     )
   }
   
   // 错误状态
   if (error) {
     return (
-      <div className="min-h-screen" style={{ background: '#17181A' }}>
-        <Header />
-        <div className="flex items-center justify-center min-h-[600px] pt-20">
+      <Layout>
+        <div className="flex min-h-[60vh] items-center justify-center">
           <div className="text-center">
-            <p className="text-red-500 mb-4">加载失败</p>
+            <p className="mb-4 text-red-400">加载失败</p>
             <button
               onClick={() => navigate(-1)}
-              className="rounded-full bg-white/10 px-6 py-2 text-white hover:bg-white/20"
+              className="rounded-full bg-white/10 px-6 py-2 text-white transition-colors hover:bg-white/20"
             >
               返回
             </button>
           </div>
         </div>
-      </div>
+      </Layout>
     )
   }
   
   return (
-    <div className="min-h-screen" style={{ background: '#17181A' }}>
-      <Header />
-      
-      <div className="px-8 sm:px-12 md:px-16 lg:px-20 xl:px-32 pt-20 pb-8">
+    <Layout>
+      <div className="pb-8">
         {/* 标题和排序 */}
         <div className="mb-8 flex items-start justify-between gap-4">
           <div>
@@ -193,7 +189,7 @@ export default function Library() {
               <SelectTrigger className="w-[140px] border-white/[0.12] bg-white/[0.04] text-white/85 hover:bg-white/[0.08] focus:ring-white/20 transition-all duration-200">
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent className="border-white/[0.12] bg-[#2c3137]/95 backdrop-blur-xl">
+              <SelectContent className="border-white/[0.12] bg-app-surface/95 backdrop-blur-xl">
                 <SelectItem value="name" className="text-white/85 focus:bg-white/[0.12] focus:text-white">
                   按首字母
                 </SelectItem>
@@ -217,6 +213,6 @@ export default function Library() {
           </div>
         )}
       </div>
-    </div>
+    </Layout>
   )
 }

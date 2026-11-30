@@ -28,6 +28,45 @@ import { createAuthService } from '@/services/auth/authService'
 import { createEmbyClient } from '@/services/api/embyClient'
 
 /**
+ * 主题色板 —— 全站唯一的主题色定义。
+ *
+ * color → CSS 变量 --theme-color（hex，供 var()/color-mix 使用）
+ * rgb   → CSS 变量 --theme-color-rgb（空格分隔分量，供 rgb(var(--theme-color-rgb) / α) 使用）
+ * 默认值同步定义在 src/index.css 的 :root 里，避免首屏闪色。
+ */
+const THEME_COLORS = [
+  { name: '珊瑚橙', value: 'coral', color: '#e55e39', rgb: '229 94 57' },
+  { name: '天空蓝', value: 'sky', color: '#0ea5e9', rgb: '14 165 233' },
+  { name: '薰衣草', value: 'lavender', color: '#8b5cf6', rgb: '139 92 246' },
+  { name: '薄荷绿', value: 'mint', color: '#10b981', rgb: '16 185 129' },
+  { name: '玫瑰红', value: 'rose', color: '#f43f5e', rgb: '244 63 94' },
+  { name: '琥珀黄', value: 'amber', color: '#f59e0b', rgb: '245 158 11' },
+  { name: '青色', value: 'cyan', color: '#06b6d4', rgb: '6 182 212' },
+  { name: '纯白', value: 'white', color: '#ffffff', rgb: '255 255 255' },
+] as const
+
+const DEFAULT_THEME_COLOR = THEME_COLORS[0]
+
+function resolveThemeColor(value: string) {
+  return THEME_COLORS.find((theme) => theme.value === value) ?? DEFAULT_THEME_COLOR
+}
+
+/**
+ * 主导航项。集中定义，避免导航按钮里重复堆砌 hover 内联事件。
+ */
+const NAV_ITEMS = [
+  { label: '首页', path: '/home' },
+  { label: '搜索', path: '/search' },
+  { label: '收藏', path: '/favorites' },
+  { label: '播放列表', path: '/playlists' },
+] as const
+
+/** 导航/图标按钮的默认与悬停配色（悬停取主题色） */
+const NAV_ITEM_CLASS = 'text-sm font-medium text-white/60 transition-colors hover:text-theme'
+const NAV_ICON_CLASS =
+  'h-9 w-9 rounded-full p-0 text-white/60 transition-colors hover:bg-white/10 hover:text-theme'
+
+/**
  * Header 组件
  */
 export default function Header() {
@@ -53,7 +92,7 @@ export default function Header() {
   const [isHovering, setIsHovering] = useState(false)
   // 主题色状态
   const [themeColor, setThemeColor] = useState(() => {
-    return localStorage.getItem('themeColor') || 'coral'
+    return localStorage.getItem('themeColor') || DEFAULT_THEME_COLOR.value
   })
   const [showColorPicker, setShowColorPicker] = useState(false)
   const colorPickerRef = useRef<HTMLDivElement>(null)
@@ -106,34 +145,14 @@ export default function Header() {
     }
   }, [location.pathname, isHomePage])
 
-  // 获取当前主题色的 RGB 值
-  const getThemeColorRgb = () => {
-    const colorMap: Record<string, string> = {
-      coral: '229, 94, 57',
-      sky: '14, 165, 233',
-      lavender: '139, 92, 246',
-      mint: '16, 185, 129',
-      rose: '244, 63, 94',
-      amber: '245, 158, 11',
-      cyan: '6, 182, 212',
-      white: '255, 255, 255',
-    }
-    return colorMap[themeColor] || colorMap.coral
-  }
-
-  // 应用主题色
+  // 应用主题色：同时写入 hex 与 rgb 分量。
+  // 其他组件统一用 var(--theme-color) 或 rgb(var(--theme-color-rgb) / α) 取色，
+  // 不再各自维护一份 hex → rgb 的映射表。
   useEffect(() => {
-    const colorMap: Record<string, string> = {
-      coral: '#e55e39',
-      sky: '#0ea5e9',
-      lavender: '#8b5cf6',
-      mint: '#10b981',
-      rose: '#f43f5e',
-      amber: '#f59e0b',
-      cyan: '#06b6d4',
-      white: '#ffffff',
-    }
-    document.documentElement.style.setProperty('--theme-color', colorMap[themeColor] || colorMap.coral)
+    const theme = resolveThemeColor(themeColor)
+    const root = document.documentElement.style
+    root.setProperty('--theme-color', theme.color)
+    root.setProperty('--theme-color-rgb', theme.rgb)
     localStorage.setItem('themeColor', themeColor)
   }, [themeColor])
 
@@ -150,18 +169,6 @@ export default function Header() {
       return () => document.removeEventListener('mousedown', handleClickOutside)
     }
   }, [showColorPicker])
-
-  // 主题色选项
-  const themeColors = [
-    { name: '珊瑚橙', value: 'coral', color: '#e55e39' },
-    { name: '天空蓝', value: 'sky', color: '#0ea5e9' },
-    { name: '薰衣草', value: 'lavender', color: '#8b5cf6' },
-    { name: '薄荷绿', value: 'mint', color: '#10b981' },
-    { name: '玫瑰红', value: 'rose', color: '#f43f5e' },
-    { name: '琥珀黄', value: 'amber', color: '#f59e0b' },
-    { name: '青色', value: 'cyan', color: '#06b6d4' },
-    { name: '纯白', value: 'white', color: '#ffffff' },
-  ]
 
   // 监听鼠标移动
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -230,7 +237,7 @@ export default function Header() {
             top: `${navRef.current.getBoundingClientRect().top + mousePos.y - 80}px`,
             width: '160px',
             height: '160px',
-            background: `radial-gradient(circle, rgba(${getThemeColorRgb()}, 0.2), transparent 70%)`,
+            background: `radial-gradient(circle, rgb(var(--theme-color-rgb) / 0.2), transparent 70%)`,
             filter: 'blur(30px)',
             opacity: isHovering ? 1 : 0,
           }}
@@ -244,7 +251,7 @@ export default function Header() {
         onMouseLeave={() => setIsHovering(false)}
         className={`relative z-10 mx-auto flex items-center justify-between rounded-full px-6 py-3 transition-all duration-300 ease-out ${
           isScrolled
-            ? 'mt-3 w-[90%] max-w-5xl bg-[#0a0a0a]/60 shadow-2xl backdrop-blur-md md:w-[80%]' 
+            ? 'mt-3 w-[90%] max-w-5xl bg-app-panel shadow-2xl backdrop-blur-md md:w-[80%]' 
             : 'w-full max-w-7xl bg-transparent'
         }`}
       >
@@ -253,7 +260,7 @@ export default function Header() {
           <div
             className="pointer-events-none absolute inset-0 rounded-full transition-opacity duration-300"
             style={{
-              background: `radial-gradient(circle 100px at ${mousePos.x}px ${mousePos.y}px, rgba(${getThemeColorRgb()}, 0.6), transparent 70%)`,
+              background: `radial-gradient(circle 100px at ${mousePos.x}px ${mousePos.y}px, rgb(var(--theme-color-rgb) / 0.6), transparent 70%)`,
               WebkitMask: 'linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)',
               WebkitMaskComposite: 'xor',
               maskComposite: 'exclude',
@@ -298,13 +305,13 @@ export default function Header() {
                 cx="14" 
                 cy="17" 
                 r="2.5" 
-                fill="#17181A"
+                className="fill-app-bg"
               />
               
               {/* 右眼 - 播放按钮（超圆润版本） */}
               <path 
                 d="M 23.5 15 Q 23.5 14 24.5 14.5 L 28 16.5 Q 29 17 29 17.5 Q 29 18 28 18.5 L 24.5 20.5 Q 23.5 21 23.5 20 Z" 
-                fill="#17181A"
+                className="fill-app-bg"
                 strokeLinejoin="round"
                 strokeLinecap="round"
               />
@@ -312,7 +319,7 @@ export default function Header() {
               {/* 微笑弧线 - 圆润版本 */}
               <path 
                 d="M 12 24 Q 20 29, 28 24" 
-                stroke="#17181A" 
+                className="stroke-app-bg"
                 strokeWidth="2.8" 
                 fill="none"
                 strokeLinecap="round"
@@ -329,39 +336,15 @@ export default function Header() {
 
         {/* 导航链接 */}
         <nav className="hidden items-center gap-8 md:flex">
-          <button
-            onClick={() => navigate('/home')}
-            className="text-sm font-medium text-[oklch(0.707_0.022_261.325)] transition-colors"
-            style={{ ['--hover-color' as any]: 'var(--theme-color)' }}
-            onMouseEnter={(e) => e.currentTarget.style.color = 'var(--theme-color)'}
-            onMouseLeave={(e) => e.currentTarget.style.color = ''}
-          >
-            首页
-          </button>
-          <button
-            onClick={() => navigate('/search')}
-            className="text-sm font-medium text-[oklch(0.707_0.022_261.325)] transition-colors"
-            onMouseEnter={(e) => e.currentTarget.style.color = 'var(--theme-color)'}
-            onMouseLeave={(e) => e.currentTarget.style.color = ''}
-          >
-            搜索
-          </button>
-          <button
-            onClick={() => navigate('/favorites')}
-            className="text-sm font-medium text-[oklch(0.707_0.022_261.325)] transition-colors"
-            onMouseEnter={(e) => e.currentTarget.style.color = 'var(--theme-color)'}
-            onMouseLeave={(e) => e.currentTarget.style.color = ''}
-          >
-            收藏
-          </button>
-          <button
-            onClick={() => navigate('/playlists')}
-            className="text-sm font-medium text-[oklch(0.707_0.022_261.325)] transition-colors"
-            onMouseEnter={(e) => e.currentTarget.style.color = 'var(--theme-color)'}
-            onMouseLeave={(e) => e.currentTarget.style.color = ''}
-          >
-            播放列表
-          </button>
+          {NAV_ITEMS.map((item) => (
+            <button
+              key={item.path}
+              onClick={() => navigate(item.path)}
+              className={NAV_ITEM_CLASS}
+            >
+              {item.label}
+            </button>
+          ))}
         </nav>
 
         {/* 用户信息区域 */}
@@ -370,41 +353,25 @@ export default function Header() {
           <Button
             variant="ghost"
             size="sm"
-            className="h-9 w-9 rounded-full p-0 text-[oklch(0.707_0.022_261.325)] transition-colors hover:bg-white/10"
+            className={NAV_ICON_CLASS}
             onClick={() => window.open('https://github.com/yourusername/emby-ui', '_blank')}
             aria-label="GitHub"
-            onMouseEnter={(e) => {
-              const icon = e.currentTarget.querySelector('svg')
-              if (icon) icon.style.color = 'var(--theme-color)'
-            }}
-            onMouseLeave={(e) => {
-              const icon = e.currentTarget.querySelector('svg')
-              if (icon) icon.style.color = ''
-            }}
           >
-            <Github className="h-5 w-5 transition-colors" />
+            <Github className="h-5 w-5" />
           </Button>
 
           {/* 语言切换图标 */}
           <Button
             variant="ghost"
             size="sm"
-            className="h-9 w-9 rounded-full p-0 text-[oklch(0.707_0.022_261.325)] transition-colors hover:bg-white/10"
+            className={NAV_ICON_CLASS}
             onClick={() => {
               // TODO: 实现语言切换逻辑
               console.log('切换语言')
             }}
             aria-label="切换语言"
-            onMouseEnter={(e) => {
-              const icon = e.currentTarget.querySelector('svg')
-              if (icon) icon.style.color = 'var(--theme-color)'
-            }}
-            onMouseLeave={(e) => {
-              const icon = e.currentTarget.querySelector('svg')
-              if (icon) icon.style.color = ''
-            }}
           >
-            <Globe className="h-5 w-5 transition-colors" />
+            <Globe className="h-5 w-5" />
           </Button>
 
           {/* 主题色选择器 */}
@@ -412,40 +379,20 @@ export default function Header() {
             <Button
               variant="ghost"
               size="sm"
-              className="h-9 w-9 rounded-full p-0 text-[oklch(0.707_0.022_261.325)] transition-colors hover:bg-white/10"
+              className={NAV_ICON_CLASS}
               onClick={() => setShowColorPicker(!showColorPicker)}
               aria-label="选择主题色"
-              onMouseEnter={(e) => {
-                const icon = e.currentTarget.querySelector('svg')
-                if (icon) icon.style.color = 'var(--theme-color)'
-              }}
-              onMouseLeave={(e) => {
-                const icon = e.currentTarget.querySelector('svg')
-                if (icon) icon.style.color = ''
-              }}
             >
-              <Palette className="h-5 w-5 transition-colors" />
+              <Palette className="h-5 w-5" />
             </Button>
 
             {/* 颜色选择面板 */}
             {showColorPicker && (
-              <div 
-                className="absolute right-0 top-12 rounded-2xl border shadow-2xl overflow-hidden backdrop-blur-xl"
-                style={{
-                  zIndex: 9999,
-                  backgroundColor: 'rgba(10, 10, 10, 0.6)',
-                  backdropFilter: 'blur(24px) saturate(180%)',
-                  width: '280px',
-                  borderColor: 'rgba(255, 255, 255, 0.12)',
-                }}
-              >
+              <div className="absolute right-0 top-12 z-[9999] w-[280px] overflow-hidden rounded-2xl border border-white/[0.12] bg-app-panel shadow-2xl backdrop-blur-2xl">
                 {/* 标题区域 */}
-                <div className="px-5 py-4 border-b backdrop-blur-sm" style={{ 
-                  borderColor: 'rgba(255, 255, 255, 0.08)',
-                  backgroundColor: 'rgba(255, 255, 255, 0.02)',
-                }}>
+                <div className="border-b border-white/[0.08] bg-white/[0.02] px-5 py-4">
                   <div className="flex items-center gap-2">
-                    <Palette className="h-4 w-4" style={{ color: 'var(--theme-color)' }} />
+                    <Palette className="h-4 w-4 text-theme" />
                     <span className="text-sm font-medium text-white/90">
                       选择主题色
                     </span>
@@ -454,12 +401,8 @@ export default function Header() {
 
                 {/* 颜色网格 */}
                 <div className="p-5">
-                  <div style={{ 
-                    display: 'grid', 
-                    gridTemplateColumns: 'repeat(4, 1fr)', 
-                    gap: '16px',
-                  }}>
-                    {themeColors.map((theme) => (
+                  <div className="grid grid-cols-4 gap-4">
+                    {THEME_COLORS.map((theme) => (
                       <button
                         key={theme.value}
                         onClick={() => {
@@ -478,7 +421,7 @@ export default function Header() {
                             width: '48px',
                             height: '48px',
                             boxShadow: themeColor === theme.value 
-                              ? `0 0 0 3px rgba(10, 10, 10, 0.6), 0 0 0 5px ${theme.color}40, 0 8px 16px rgba(0, 0, 0, 0.4)`
+                              ? `0 0 0 3px var(--app-panel), 0 0 0 5px ${theme.color}40, 0 8px 16px rgba(0, 0, 0, 0.4)`
                               : '0 4px 12px rgba(0, 0, 0, 0.3)',
                           }}
                         >
@@ -509,7 +452,7 @@ export default function Header() {
                         <span 
                           className="text-xs transition-colors"
                           style={{ 
-                            color: themeColor === theme.value ? 'rgba(255, 255, 255, 0.95)' : 'rgba(255, 255, 255, 0.5)',
+                            color: themeColor === theme.value ? 'white' : 'rgb(255 255 255 / 0.5)',
                             fontWeight: themeColor === theme.value ? 500 : 400,
                           }}
                         >

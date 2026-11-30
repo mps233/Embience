@@ -41,6 +41,22 @@ export default {
           DEFAULT: "hsl(var(--card))",
           foreground: "hsl(var(--card-foreground))",
         },
+        // ---- 应用色板（唯一来源见 src/index.css 的 :root）----
+        // 全部走 rgb(<分量> / <alpha-value>)，bg-app-*/95 这类透明度修饰符才生效
+        // 应用底色 / Hero 渐变的收尾色
+        'app-bg': "rgb(var(--app-bg-rgb) / <alpha-value>)",
+        // 浮层表面
+        'app-surface': "rgb(var(--app-surface-rgb) / <alpha-value>)",
+        'app-surface-strong': "rgb(var(--app-surface-strong-rgb) / <alpha-value>)",
+        'app-elevated': "rgb(var(--app-elevated-rgb) / <alpha-value>)",
+        // 毛玻璃浮层底色（值本身已含透明度）
+        'app-panel': "var(--app-panel)",
+        'app-menu': "var(--app-menu)",
+        'app-overlay': "var(--app-overlay)",
+        // 接入页底色
+        'app-setup': "var(--app-setup)",
+        // 主题色：支持 bg-theme / text-theme / ring-theme/40 / hover:text-theme
+        theme: "rgb(var(--theme-color-rgb) / <alpha-value>)",
         // 毛玻璃风格彩虹色
         'glass-pink': '#f8c8dc',
         'glass-yellow': '#fff4aa',
@@ -71,6 +87,9 @@ export default {
       backgroundImage: {
         'rainbow-gradient': 'linear-gradient(135deg, #f8c8dc 0%, #fff4aa 33%, #d8f9d0 66%, #cad7ff 100%)',
         'glass-shine': 'linear-gradient(135deg, rgba(255, 255, 255, 0.3) 0%, rgba(255, 255, 255, 0.1) 50%, rgba(255, 255, 255, 0.05) 100%)',
+        // 接入页的整套背景（顶部柔光 + 竖向渐变），集中在此便于统一调整
+        'setup-backdrop':
+          'radial-gradient(circle at top, rgba(255, 255, 255, 0.11), transparent 24%), linear-gradient(180deg, #10131a 0%, #0b0d12 48%, #090b10 100%)',
       },
       scale: {
         '102': '1.02',

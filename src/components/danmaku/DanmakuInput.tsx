@@ -130,7 +130,7 @@ export default function DanmakuInput({ currentTime, onSend }: DanmakuInputProps)
       <button
         onClick={handleSend}
         disabled={!text.trim() || isSending}
-        className="p-2 bg-blue-500 hover:bg-blue-600 disabled:bg-gray-500 disabled:cursor-not-allowed text-white rounded transition-colors"
+        className="p-2 bg-theme hover:bg-theme/90 disabled:bg-white/20 disabled:cursor-not-allowed text-white rounded transition-colors"
         aria-label="发送弹幕"
       >
         <Send className="w-4 h-4" />

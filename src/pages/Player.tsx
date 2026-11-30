@@ -159,10 +159,9 @@ export default function Player() {
         {/* 右侧：简介和选集/版本 */}
         <div className="flex-1 max-w-80 flex-shrink-0 flex h-full flex-col min-h-0">
           <div 
-            className="rounded-xl p-5 flex-1 backdrop-blur-xl border flex h-full flex-col min-h-0 overflow-hidden" 
+            className="rounded-xl p-5 flex-1 backdrop-blur-xl border border-white/[0.12] flex h-full flex-col min-h-0 overflow-hidden" 
             style={{ 
-              backgroundColor: 'rgba(37, 38, 41, 0.95)',
-              borderColor: 'rgba(255, 255, 255, 0.12)',
+              backgroundColor: 'rgb(var(--app-elevated-rgb) / 0.95)',
               boxShadow: '0 20px 60px rgba(0, 0, 0, 0.6), 0 8px 24px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.15), inset 0 0 0 1px rgba(255, 255, 255, 0.08)'
             }}
           >

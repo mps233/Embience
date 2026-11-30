@@ -15,15 +15,20 @@ import { buildApiUrl, type MediaServerType } from '@/services/api/mediaServer'
 import { createMediaService } from '@/services/media/mediaService'
 import { useMediaViews, useLatestItems } from '@/hooks/useMedia'
 import MediaGrid from '@/components/media/MediaGrid'
-import Layout from '@/components/layout/Layout'
+import Layout, {
+  PAGE_GUTTER,
+  PAGE_GUTTER_LEFT,
+  PAGE_GUTTER_RIGHT,
+} from '@/components/layout/Layout'
 import { Button } from '@/components/ui/button'
 import { ChevronRight } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { MediaView, MediaItem } from '@/types/emby'
 
-const HOME_SECTION_GUTTER = 'px-4 sm:px-6 md:px-8 lg:px-10 xl:px-16 2xl:px-24'
-const HOME_HERO_LEFT_GUTTER = 'left-4 sm:left-6 md:left-8 lg:left-10 xl:left-16 2xl:left-24'
-const HOME_HERO_RIGHT_GUTTER = 'right-4 sm:right-6 md:right-8 lg:right-10 xl:right-16 2xl:right-24'
+// 全站统一水平边距，来源见 components/layout/Layout.tsx
+const HOME_SECTION_GUTTER = PAGE_GUTTER
+const HOME_HERO_LEFT_GUTTER = PAGE_GUTTER_LEFT
+const HOME_HERO_RIGHT_GUTTER = PAGE_GUTTER_RIGHT
 
 /**
  * 主页组件
@@ -86,10 +91,10 @@ export default function Home() {
   if (!mediaService || !userId) {
     return (
       <Layout>
-        <div className="flex items-center justify-center min-h-[400px]">
+        <div className="flex min-h-[400px] items-center justify-center">
           <div className="text-center">
-            <div className="animate-spin inline-block w-8 h-8 border-4 border-current border-t-transparent text-primary rounded-full mb-4" />
-            <p className="text-muted-foreground">初始化中...</p>
+            <div className="mb-4 inline-block h-8 w-8 animate-spin rounded-full border-4 border-theme border-t-transparent" />
+            <p className="text-white/60">初始化中...</p>
           </div>
         </div>
       </Layout>
@@ -97,7 +102,7 @@ export default function Home() {
   }
 
   return (
-    <Layout>
+    <Layout bleed>
       {/* Hero 轮播背景 - 作为整个页面的背景 */}
       {latestItems.length > 0 && (
         <HeroBackground 
@@ -123,7 +128,7 @@ export default function Home() {
         )}
 
         {/* 深色内容区域 - 从透明渐变到深色 */}
-        <div className="relative pt-20" style={{ background: 'linear-gradient(to bottom, transparent, rgba(23, 24, 26, 0.8), #17181A)' }}>
+        <div className="relative pt-20" style={{ background: 'linear-gradient(to bottom, transparent, rgb(var(--app-bg-rgb) / 0.8), var(--app-bg))' }}>
           {/* 顶级视图（媒体库分类） - 隐藏，不显示 */}
           {/* 
           <section className="px-4 sm:px-6 lg:px-8 pb-12">
@@ -315,14 +320,14 @@ function HeroBackground({ items, serverUrl, serverType, currentIndex, onIndexCha
             )}
             key={currentIndex}
           />
-          {/* 深色渐变遮罩 - 从上到下逐渐变深，底部完全是 #17181A */}
-          <div className="absolute inset-0" style={{ background: 'linear-gradient(to bottom, rgba(0, 0, 0, 0.4), rgba(0, 0, 0, 0.7) 80%, #17181A)' }} />
+          {/* 深色渐变遮罩 - 从上到下逐渐变深，底部与应用底色完全接续 */}
+          <div className="absolute inset-0" style={{ background: 'linear-gradient(to bottom, rgba(0, 0, 0, 0.4), rgba(0, 0, 0, 0.7) 80%, var(--app-bg))' }} />
         </div>
       )}
 
       {/* 无背景图时的深色背景 */}
       {!backdropUrl && (
-        <div className="absolute inset-0" style={{ background: 'linear-gradient(to bottom, #2c2d2f, #17181A)' }} />
+        <div className="absolute inset-0" style={{ background: 'linear-gradient(to bottom, var(--app-surface), var(--app-bg))' }} />
       )}
     </div>
   )

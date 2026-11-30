@@ -53,9 +53,45 @@
     --glass-bg-strong: rgba(255, 255, 255, 0.25);
     --glass-border: rgba(255, 255, 255, 0.2);
     --glass-border-hover: rgba(255, 255, 255, 0.3);
-    
-    /* 主题色变量 - 默认橙色 */
-    --theme-color: orange;
+
+    /* ---------- 应用色板 ----------
+     * 全站唯一颜色来源。组件里不再写死 hex，一律走 Tailwind 语义类
+     * （bg-app-bg / bg-app-surface / text-theme）或 var() 引用这里。
+     *
+     * 每个表面色都成对出现：
+     *   --x     ：hex，供 var(--x) / linear-gradient() / color-mix() 直接使用
+     *   --x-rgb ：空格分隔分量，供 Tailwind 的 x/* 透明度修饰符使用
+     *             （生成 rgb(var(--x-rgb) / <alpha>)）
+     */
+
+    /* 应用底色：整站深色基底，同时是 Hero 渐变的收尾色 */
+    --app-bg: #17181a;
+    --app-bg-rgb: 23 24 26;
+
+    /* 浮层底色：下拉面板等需要比底色再亮一层的表面 */
+    --app-surface: #2c3137;
+    --app-surface-rgb: 44 49 55;
+    --app-surface-strong: #111318;
+    --app-surface-strong-rgb: 17 19 24;
+    /* 抬升表面：播放器侧栏等多层堆叠的深色面板 */
+    --app-elevated: #252629;
+    --app-elevated-rgb: 37 38 41;
+
+    /* 毛玻璃浮层底色（自带透明度，用于 backdrop-blur 面板） */
+    --app-panel: rgba(10, 10, 10, 0.6);
+    /* 通用菜单浮层底色（下拉菜单 / 选择器） */
+    --app-menu: rgba(20, 20, 30, 0.95);
+    /* 深色浮层底色（弹幕设置 / 弹幕选择器这类压在视频上的面板） */
+    --app-overlay: rgba(0, 0, 0, 0.75);
+    /* 接入页（ServerConfig）专属底色：比应用底色更暗更冷 */
+    --app-setup: #0b0d12;
+
+    /* 毛玻璃彩虹色中 glass-blue 的 RGB 分量，供焦点环等透明度合成使用 */
+    --glass-blue-rgb: 202 215 255;
+
+    /* 主题色 - 默认珊瑚橙，与 Header 调色板首项一致，避免首屏闪色 */
+    --theme-color: #e55e39;
+    --theme-color-rgb: 229 94 57;
   }
 
   .dark {
@@ -93,7 +129,7 @@
   }
   
   body {
-    background: #17181A;
+    background: var(--app-bg);
     color: white;
     font-feature-settings: "rlig" 1, "calt" 1;
     /* 使用固定宽度，减去滚动条宽度 */
@@ -103,7 +139,7 @@
   
   /* 深色模式背景 */
   .dark body {
-    background: #17181A;
+    background: var(--app-bg);
     color: white;
   }
   
